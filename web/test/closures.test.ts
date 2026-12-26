@@ -74,6 +74,9 @@ describe('pass & road closure checks', () => {
                     [route[i - 1], route[i]].every(([x, y]) => x >= w && x <= e && y >= s && y <= n),
                 ),
             ).toBe(true)
+        const straight = boxesAlong(Array.from({ length: 600 }, (_, i): [number, number] => [5 + i / 60, 47]))
+        expect(straight.length).toBeGreaterThan(2)
+        expect(straight.every(b => parseBbox(b.join(',')))).toBe(true)
         expect(boxesAlong([[15, 47]])).toHaveLength(1)
     })
 
