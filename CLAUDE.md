@@ -58,4 +58,4 @@ npm run screenshots                  # walkthrough, regenerates docs/*.jpg (need
 
 ## Known limits
 
-Komoot and Garmin have no open upload API, so export goes through GPX or the share sheet. No turn-by-turn navigation; BRouter has no street names in point lists (climb/pass names come from Photon, and tours planned with the `graphhopper` branch keep their street names). Multi-device & multi-user sync, on-demand `.rd5` tile downloads, and live TomTom pass closures run via the NAS sidecar (`nas/sync.mjs`).
+Komoot and Garmin have no open upload API, so export goes through GPX or the share sheet. No turn-by-turn navigation; BRouter has no street names in point lists (climb/pass names come from Photon, and tours planned with the archived GraphHopper version, tag `archive/graphhopper-v1.0`, keep their street names). Multi-device & multi-user sync, on-demand `.rd5` tile downloads, and closure checks (TomTom, Overpass) run via the NAS sidecar (`nas/sync.mjs`). The merge logic and `hashText` exist there and in `web/src/lib/sync.ts`; change both, `web/test/sync.test.ts` compares them.

@@ -1,12 +1,12 @@
 # BikeTourPlanner — Architecture Review & Cycling Roadmap
 
-> **Audit & Delivery Date:** 2026-12-26 · **Baseline Branch / Commit:** `main` (`6ecf09a`) · **Test Suite:** 13 unit/contract/UI files / **77 tests passing** (+ 19 live routing tests, Vitest 5.1.2) · **CI:** GitHub Actions green (Node 22 · `nas/` syntax + Prettier + `typecheck` + `test` + `build` + weekly/manual Headless Chrome E2E)
+> **Audit & Delivery Date:** 2026-12-26 · **Baseline Branch / Commit:** `main` (`6ecf09a`) · **CI:** syntax, format, lint, types, unit tests, build and Docker images on every pull request; live routing and headless Chrome weekly or by hand
 
 ---
 
 ## 1. System Architecture Assessment
 
-BikeTourPlanner (`main`) follows a clean, offline-first PWA architecture backed by a stateless local/NAS **BRouter 1.7.11** routing engine and a zero-dependency Node sidecar (`nas/sync.mjs`) for tour sync, on-demand `.rd5` tile downloads, and optional TomTom live closure checks. Layer isolation is enforced automatically by [`web/test/architecture.test.ts`](../web/test/architecture.test.ts) (**zero React/UI/MapLibre imports in `web/src/lib/`**, **zero circular imports** across `web/src/`). *(The `graphhopper` branch keeps the earlier GraphHopper 11 version preserved.)*
+BikeTourPlanner (`main`) is an offline-first PWA backed by a stateless local/NAS **BRouter 1.7.11** routing engine and a zero-dependency Node sidecar (`nas/sync.mjs`) for tour sync, on-demand `.rd5` tile downloads, and optional TomTom live closure checks. Layer isolation is enforced automatically by [`web/test/architecture.test.ts`](../web/test/architecture.test.ts) (**zero React/UI/MapLibre imports in `web/src/lib/`**, **zero circular imports** across `web/src/`). *(The earlier GraphHopper 11 version is archived in the [`archive/graphhopper-v1.0` tag](https://github.com/punkueberfall/BikeTourPlanner/tree/archive/graphhopper-v1.0).)*
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
 
   subgraph NAS["NAS Docker Stack (nas/)"]
     Nginx["nginx (Security Headers, Rate Limits, /brouter + /api/)"]
-    Sidecar["sync sidecar (sync.mjs + tiles.mjs + closures.mjs, ~25 MB RAM)"]
+    Sidecar["sync sidecar (sync.mjs + tiles.mjs + closures.mjs)"]
     BR["BRouter 1.7.11 (ride.brf + 5x5° .rd5 tiles)"]
     VolTiles[("tiles volume (.rd5)")]
     VolTours[("tours volume (tours.json + .1..3)")]
@@ -52,10 +52,9 @@ flowchart LR
   Sidecar -->|Server-side proxy| TomTom
 ```
 
-### Verified Metrics (`v1.2`)
-- **Automated Tests:** `13` test files / **`77` unit, architecture, security, sync-contract, tile-pipeline, closure & React UI tests passing** in `~1.2 s` (plus `19` live BRouter integration tests and `.github/workflows/e2e.yml`).
+### Metrics (`v1.2`)
 - **Production Bundle (`vite build`):**
-  - `dist/assets/index-*.js`: **341.04 kB** (`111.57 kB` gzip) — down from 582 kB on the old GraphHopper branch (`@turf/jsts` removed).
+  - `dist/assets/index-*.js`: **341.04 kB** (`111.57 kB` gzip) — down from 582 kB in the old GraphHopper version (`@turf/jsts` removed).
   - `dist/assets/MapView-*.js`: **1,032.05 kB** (`273.97 kB` gzip) — lazy-loaded.
   - `dist/assets/maplibre-gl-worker-*.js`: **503.70 kB** — dedicated web worker.
   - `dist/assets/Analytics-*.js`: **10.79 kB** (`3.99 kB` gzip) — lazy-loaded.
@@ -63,12 +62,12 @@ flowchart LR
 ### What Is Strong
 - **Enforced architectural boundaries:** `web/test/architecture.test.ts` guarantees `web/src/lib/` stays 100 % React/UI-free and circular-import-free on every CI run.
 - **Zero-import worldwide routing with on-demand `.rd5` pipeline (`nas/tiles.mjs`):** Missing 5×5° tiles download transparently on first route click in any new region (streamed atomically `.part` → `rename`, concurrent-request deduplication, 24 h ocean-404 negative cache, 500 MB free-disk guard).
-- **Resilient, offline-first multi-user sync (`nas/sync.mjs` + `web/src/lib/sync.ts`):** Zero-dependency Node sidecar (~25 MB RAM) with automatic per-user isolation via Cloudflare Access (`Cf-Access-Authenticated-User-Email` → `users/<sha256>.json`, optional `PRIMARY_USER`), atomic writes, 3 rotating backups, deterministic per-tour LWW merge, ride-date & place-name union, 90-day tombstones, and silent `404` fallback when running locally without a NAS.
+- **Resilient, offline-first multi-user sync (`nas/sync.mjs` + `web/src/lib/sync.ts`):** Zero-dependency Node sidecar with per-user isolation via the verified Cloudflare Access login ( `users/<sha256>.json`, optional `PRIMARY_USER`), atomic writes, 3 rotating backups, deterministic per-tour LWW merge, ride-date & place-name union, 90-day tombstones, and silent `404` fallback when running locally without a NAS.
 - **Defense-in-depth NAS operations:** Strict `location = /brouter` & `/api/` isolation, security headers, rate limits, Docker healthchecks, SHA-256 verification of BRouter downloads, `/^\/cdn-cgi\//` & `/^\/api\//` Service-Worker denylist, and server-side-only `TOMTOM_API_KEY`.
 
 ---
 
-## 2. Architecture Audit Findings & Delivery Status (All Delivered in `v1.2`)
+## 2. Architecture Audit Findings (`v1.2`)
 
 | Issue | Area | Resolution Delivered on `main` | Status |
 | :---: | --- | --- | :---: |
@@ -98,5 +97,5 @@ flowchart LR
 | [#25](https://github.com/punkueberfall/BikeTourPlanner/issues/25) | **CI & UI/Contract Tests** | Aligned Node 22 across CI & Docker, added `nas/` syntax check, client/server sync contract parity tests & `jsdom` React UI tests. | ✅ Closed |
 | [#27](https://github.com/punkueberfall/BikeTourPlanner/issues/27) | **Supply-Chain & Read-Only** | Pinned all 4 Docker base images in `nas/Dockerfile` by official multi-arch SHA-256 digests and enforced `read_only: true` + `tmpfs` on `web` & `sync`. | ✅ Closed |
 | [#28](https://github.com/punkueberfall/BikeTourPlanner/issues/28) | **Prettier & E2E CI** | Added `prettier --check` to CI and a scheduled/manual Headless Chrome + live BRouter E2E workflow (`.github/workflows/e2e.yml`). | ✅ Closed |
-| [#29](https://github.com/punkueberfall/BikeTourPlanner/issues/29) | **Waypoint Reorder & Route Drag** | Added drag-and-drop & keyboard waypoint reordering in `PointList` plus direct yellow route-line dragging to insert via points or smoothly bend freehand routes (`77` tests passing). | ✅ Closed |
-| [#31](https://github.com/punkueberfall/BikeTourPlanner/issues/31) | **Final 10/10 Polish** | Added `read_only: true` + `tmpfs` on `routing`, `.github/dependabot.yml`, Biome static linting in CI, magnetic white hover preview dot on the yellow route line, and touch `↑`/`↓` waypoint reorder buttons. | ✅ Closed |
+| [#29](https://github.com/punkueberfall/BikeTourPlanner/issues/29) | **Waypoint Reorder & Route Drag** | Added drag-and-drop & keyboard waypoint reordering in `PointList` plus direct yellow route-line dragging to insert via points or smoothly bend freehand routes. | ✅ Closed |
+| [#31](https://github.com/punkueberfall/BikeTourPlanner/issues/31) | **Container & Lint Polish** | Added `read_only: true` + `tmpfs` on `routing`, `.github/dependabot.yml`, Biome static linting in CI, magnetic white hover preview dot on the yellow route line, and touch `↑`/`↓` waypoint reorder buttons. | ✅ Closed |

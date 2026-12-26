@@ -2,7 +2,7 @@
 # Closing the window or Ctrl+C stops both servers.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-# 3001, so that the BRouter version runs next to the GraphHopper one
+# 3001, so that port 3000 stays free for the development server
 $env:PORT = if ($env:PORT) { $env:PORT } else { '3001' }
 $app = "http://localhost:$env:PORT"
 $log = Join-Path $PSScriptRoot 'routing/logs/start.log'

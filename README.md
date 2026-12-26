@@ -31,13 +31,13 @@
 
 ## Why BikeTourPlanner?
 
-- **100% Self-Hosted, Worldwide & Multi-User NAS Sync:** Runs locally on your PC or on your NAS via Portainer/Docker Compose — drop in any 5×5° BRouter `.rd5` tiles with zero graph import step (Europe ~3 GB, world ~9.4 GB). Tours are offline-first in browser IndexedDB (with JSON backup/restore) and automatically sync across desktop & phone via the lightweight NAS sync sidecar (`nas/sync.mjs`, ~25 MB RAM) — with automatic per-user isolation behind **Cloudflare Zero Trust Access** (`Cf-Access-Authenticated-User-Email`).
+- **100% Self-Hosted, Worldwide & Multi-User NAS Sync:** Runs locally on your PC or on your NAS via Portainer/Docker Compose — drop in any 5×5° BRouter `.rd5` tiles with zero graph import step (Europe ~3 GB, world ~9.4 GB). Tours are offline-first in browser IndexedDB (with JSON backup/restore) and automatically sync across desktop & phone via the NAS sync sidecar (`nas/sync.mjs`), which transfers only changed tours — with automatic per-user isolation behind **Cloudflare Zero Trust Access** (set `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`).
 - **Sketch-to-Route, Tap-to-Route, Route-Line Drag & Right-Click Pan:** Draw freehand with mouse, pen, or one finger (two fingers pan/zoom), or tap exact waypoints. Drag points to adjust, **drag the yellow route line directly on the map** to insert via points (or bend freehand routes), reorder waypoints via drag-and-drop (or keyboard arrows), pan comfortably with **right-click drag** (no accidental 3D tilt), tap again to remove, and tune a single **fidelity slider** between good roads and hugging your line.
 - **Smart & Wind-Optimized Route Discovery:** Generate **Loop**, **Out & Back**, or **One-Way** suggestions across 12 compass headings and round/narrow ellipse shapes, automatically length-corrected and ranked by distance, climbing, retraced overlap, ride-type fit, and optional **Live-Wind loop optimization** (*„Rückenwind heim“* — headwind outbound, tailwind home).
 - **7 Ride Types & 5 Way Preferences:** *Tour, Schnell, Hügelig, Gravel, Kriterium, Zeitfahren, Genuss* — each overrides cost factors on the single BRouter profile [`routing/profiles/ride.brf`](routing/profiles/ride.brf). Combine with way filters (*avoid busy roads* using road class + BRouter traffic estimates, *side roads only*, *max cycleway*, *cycleways only*) with honest percentage reporting.
 - **Elevation Panorama, Named Climbs & Live-Weather Physics:** Interactive ridge panorama with numbered climbs (≥ 50 m gain, ≥ 3 % grade), automatic pass/summit & destination naming via keyless Photon (cached in IndexedDB), live rider scrub synced to the map (incl. 3D Tilezen relief), and power-balance riding times from your **FTP**, **weight**, and optional **Open-Meteo live weather & wind analysis** (temperature, gusts, precipitation, outbound vs. return headwind/tailwind & reverse hint).
 - **Place & Pass Search + Climb Approaches:** Keyless Photon place/pass search highlights the exact spot with a pulsing pin, name pill & 1-tap `+ Punkt`. For passes and saddles (e.g. *Gollersattel*, *Rechberg*, *Gaberl*), BRouter automatically discovers and highlights all real climb approaches (distance, elevation gain & average grade) right on the map, clickable to adopt into your route.
-- **Map Climb Highlights, Pass Closures & Profile Warning Markers:** Every climb on a planned route is highlighted directly on the map with numbered summit badges synced to the elevation panorama. Automatic 3-source safety checks warn of **live road closures** (optional free `TOMTOM_API_KEY` on NAS), **OSM seasonal winter closures & roadworks** (`access:conditional` via Overpass), and **summit snow/frost** (Open-Meteo `snow_depth` & temperature) — rendered both as clickable `km`-badged cards and as **interactive `!` markers right on the elevation profile** at the exact location.
+- **Map Climb Highlights, Pass Closures & Profile Warning Markers:** Every climb on a planned route is highlighted directly on the map with numbered summit badges synced to the elevation panorama. Checks against three sources warn of **live road closures** (optional free `TOMTOM_API_KEY` on NAS), **OSM seasonal winter closures & roadworks** (`access:conditional` via Overpass), and **summit snow/frost** (Open-Meteo `snow_depth` & temperature) — rendered both as clickable `km`-badged cards and as **interactive `!` markers right on the elevation profile** at the exact location. When a source does not answer, the app says what it could not check.
 - **Tours, Search/Sort/Rename, Statistics & Export:** Search saved tours by name, ride type, or cached pass name, sort by date/distance/climbing/name, rename inline, log rides, import recorded GPX tracks, compare year-to-date kilometres and elevation against last year, and export via GPX download, Web Share Sheet, or one-click handoff to **Komoot** and **Garmin Connect**.
 - **Offline-Ready PWA:** Saved tours, elevation profiles, statistics, and GPX export continue working without the routing server, and visited map/terrain tiles stay cached.
 
@@ -47,7 +47,7 @@
 
 ### Prerequisites (Local PC)
 
-- Windows, **Node 20+**, ~1 GB free disk plus `.rd5` map tiles, ~2 GB free RAM.
+- Windows, **Node 22.12+**, ~1 GB free disk plus `.rd5` map tiles, ~2 GB free RAM.
 - No Docker, no admin rights, and no global JDK required on Windows — a portable Temurin JDK 21 lives in `routing/vendor/`.
 
 ### First-Time Setup (Downloads)
@@ -75,7 +75,7 @@ cd web; npm install; cd ..
 
 ### Option A — 1-Click Local Start (Windows)
 
-Double-click **`Starten.cmd`**. It starts BRouter on `http://localhost:17777`, builds the frontend, launches the preview server on `http://localhost:3001` (so it can also run alongside the `graphhopper` branch on port `3000`), and opens the browser. Closing the window stops both servers.
+Double-click **`Starten.cmd`**. It starts BRouter on `http://localhost:17777`, builds the frontend, launches the preview server on `http://localhost:3001` (port `3000` stays free for the development server), and opens the browser. Closing the window stops both servers.
 
 ### Option B — Separate Development Servers
 
@@ -92,11 +92,11 @@ npm run dev
 
 ### Option C — Docker Compose / Portainer / NAS (Direct Repo Build)
 
-`nas/` builds **BRouter 1.7.11** (`eclipse-temurin:21-jre-jammy`, ~1 GB heap), **sync** (`nas/sync.mjs`, zero-dep Node tour sync, ~25 MB RAM), and **nginx** (`nginx:stable-alpine`) directly from GitHub via [`nas/Dockerfile`](nas/Dockerfile) — nothing needs to be copied manually to the NAS:
+`nas/` builds **BRouter 1.7.11** (`eclipse-temurin:25-jre-jammy`, ~1 GB heap), **sync** (`nas/sync.mjs`, zero-dep Node tour sync, limited to 512 MB RAM), and **nginx** (`nginx:1.31-alpine`) directly from GitHub via [`nas/Dockerfile`](nas/Dockerfile) — nothing needs to be copied manually to the NAS:
 
 1. In Portainer: **Stacks → Add stack**, name `biketourplanner-brouter`, build method **Repository**.
 2. Repository URL: `https://github.com/punkueberfall/BikeTourPlanner`, reference `refs/heads/main`, compose path `nas/docker-compose.yml`.
-3. **Deploy the stack.** Available on port **`8788`** (side by side with the `graphhopper` branch on `8787`).
+3. **Deploy the stack.** Available on port **`8788`**.
 
 On first boot, `nas/routing.sh` downloads the configured `TILES` (1.5 GB default covering Western/Central Europe + Taiwan) into the persistent `tiles` volume in the background — each region works as soon as its tile finishes downloading. When you plan a route in a region whose `.rd5` tile is not installed yet, the NAS pipeline (`nas/tiles.mjs`) **automatically downloads the missing 5×5° tile on demand** (streamed atomically via `.part` → `rename`, deduplicated across parallel requests, with 24 h ocean-404 cache and a 500 MB free-disk guard) and retries BRouter transparently. Update anytime via **Pull and redeploy** (tiles persist).
 
@@ -124,8 +124,8 @@ Ein kostenloser, datenschutzfreundlicher **Open-Source-Radroutenplaner zum Selbs
 - **Strecke finden (inkl. Live-Wind-Optimierung):** Rundkurs, Hin & zurück oder Nur hin mit Unter- und Obergrenze für Länge und Höhenmeter; sucht in 12 Himmelsrichtungen (runde & schmale Schleifen), korrigiert die Distanz, optimiert auf Wunsch nach **„Rückenwind heim“** (erst in den Wind, mit Rückenwind zurück) und liefert bis zu 4 abwechslungsreiche Vorschläge.
 - **Höhenpanorama, Anstiegsnamen & Live-Wetter:** Interaktives Bergpanorama mit nummerierten Anstiegen (≥ 50 Hm, ≥ 3 % Schnitt), automatischen Gipfel-/Pass- und Zielnamen (Photon, im Tour-Objekt gecached), abfahrbarem Fahrer-Marker, physikalischer Fahrzeitschätzung aus **FTP**, **Gewicht** und optionaler **Open-Meteo Wetter- & Windanalyse** (Temperatur, Böen, Niederschlag, Hin-/Rückweg-Wind inkl. Umkehr-Empfehlung).
 - **Ort- & Pass-Suche inkl. Auffahrten & Highlight-Pin:** Kostenlose Photon-Suche markiert den exakten Punkt mit Puls-Pin, Namen-Badge und 1-Klick-`+ Punkt`. Bei Pässen/Sätteln (z. B. *Gollersattel*, *Rechberg*, *Gaberl*) werden automatisch alle echten **Auffahrts-Rampen** (km, Hm, % Schnitt) über BRouter auf der Karte hervorgehoben und sind per Klick übernehmbar.
-- **Routen-Anstiege, Pass-/Sperrenprüfung & Profil-Info-Marker:** Alle Anstiege deiner Route werden direkt auf der Karte farbig markiert (inkl. Gipfel-Badges). Eine 3-Quellen-Prüfung warnt vor **Live-Vollsperrungen** (optionaler kostenloser `TOMTOM_API_KEY` am NAS), **OSM-Wintersperren/Baustellen** (`access:conditional`) sowie **Gipfelschnee & Frost** (Open-Meteo) — sichtbar sowohl als klickbare `km`-Karten unter dem Profil als auch als **interaktive `!`-Marker direkt an der zutreffenden Stelle im Höhenprofil**.
-- **Multi-Device & Multi-User NAS-Sync:** Touren & gefahrene Termine bleiben Offline-First in der Browser-IndexedDB und synchronisieren sich über den schlanken NAS-Sidecar (`nas/sync.mjs`, ~25 MB RAM) automatisch zwischen Desktop & Smartphone — hinter **Cloudflare Access** mit automatischer Nutzer-Trennung pro E-Mail (`PRIMARY_USER` optional).
+- **Routen-Anstiege, Pass-/Sperrenprüfung & Profil-Info-Marker:** Alle Anstiege deiner Route werden direkt auf der Karte farbig markiert (inkl. Gipfel-Badges). Eine 3-Quellen-Prüfung warnt vor **Live-Vollsperrungen** (optionaler kostenloser `TOMTOM_API_KEY` am NAS), **OSM-Wintersperren/Baustellen** (`access:conditional`) sowie **Gipfelschnee & Frost** (Open-Meteo) — sichtbar sowohl als klickbare `km`-Karten unter dem Profil als auch als **interaktive `!`-Marker direkt an der zutreffenden Stelle im Höhenprofil**. Antwortet eine Quelle nicht, steht dabei, was ungeprüft blieb.
+- **Multi-Device & Multi-User NAS-Sync:** Touren & gefahrene Termine bleiben Offline-First in der Browser-IndexedDB und synchronisieren sich über den NAS-Sidecar (`nas/sync.mjs`) automatisch, wobei nur geänderte Touren übertragen werden, zwischen Desktop & Smartphone — hinter **Cloudflare Access** mit automatischer Nutzer-Trennung pro E-Mail (`PRIMARY_USER` optional).
 - **Touren, Suche/Sortierung/Umbenennen, Statistik & Export:** Gespeicherte Touren nach Name, Fahrtyp oder Pass durchsuchen, sortieren (Neueste, Länge, Hm, Name), direkt umbenennen, als gefahren markieren, GPX importieren, Jahresverlauf gegen das Vorjahr vergleichen, als GPX teilen oder direkt an **Komoot** und **Garmin Connect** übergeben.
 
 ### Tests & Checks lokal ausführen
@@ -135,9 +135,9 @@ cd web
 npm run format:check      # Prettier-Formatprüfung
 npm run lint              # Statischer Linter (Biome)
 npm run typecheck         # TypeScript-Check
-npm test                  # 77 Unit-, Contract-, Sync-, Tile-, Closure-, UI- & Architekturtests (Vitest)
+npm test                  # Unit-, Contract-, Sync-, Tile-, Closure-, UI- & Architekturtests (Vitest)
 npm run build             # Produktions-Build + PWA Service Worker
-npm run test:live         # 19 Live-Routing-Tests gegen laufenden BRouter-Server
+npm run test:live         # Live-Routing-Tests gegen laufenden BRouter-Server
 npm run check             # Headless-Chrome-E2E: GPX, Undo, Offline, Install, Touch
 npm run screenshots       # Erzeugt docs/*.jpg neu (benötigt Server + Preview + Chrome)
 ```
@@ -154,12 +154,12 @@ docs/           Screenshots, Roadmap, Architecture Review & UI Design Review
 Starten.cmd     1-click Windows launcher (start.ps1)
 ```
 
-- **Sketch-to-Route (`web/src/lib/sketch.ts` & `routing.ts`):** Freehand strokes are simplified and sampled into waypoints whose density is controlled by the fidelity slider (`6 km` down to `1.3 km` spacing). BRouter prunes dead-end detours (`correctMisplacedViaPoints=1`) and `fetchRoute()` strips unreachable/island interior waypoints automatically.
+- **Sketch-to-Route (`web/src/lib/sketch.ts` & `routing.ts`):** Freehand strokes are simplified and sampled into waypoints whose density is controlled by the fidelity slider (`6 km` down to `1.3 km` spacing). BRouter prunes dead-end detours (`correctMisplacedViaPoints=1`), except at points where the drawn line itself turns back, and `fetchRoute()` strips unreachable/island interior waypoints automatically.
 - **Single Tunable Profile (`routing/profiles/ride.brf`):** Every request overrides cost multipliers via `profile:<name>=<value>` (`Costs` in `rideTypes.ts`) without requiring multiple `.brf` profiles.
 - **Route Discovery (`web/src/lib/suggest.ts`):** Probes 12 compass headings (and two ellipse widths for loops), iteratively adjusts air-line size toward target distance (dropping directions that loop around lakes at `> 2×` target), and ranks candidates by length/climbing fit, retraced-road share, and ride-type/way mismatch with ≥ 45° directional diversity.
 - **Physics & Elevation (`web/src/lib/profile.ts`):** Resamples coordinates onto the router's distance, smooths elevation noise over ~100 m, detects climbs, and solves power balance (gravity + rolling resistance + aerodynamic drag, still air, no breaks) per segment.
 
-See the full **[Architecture Review](docs/architecture-review-and-roadmap.md)**, **[UI Design Review](docs/ui-design-review.md)**, and **[Wiki](https://github.com/punkueberfall/BikeTourPlanner/wiki)** for system diagrams, bundle metrics, security assessment, and delivered milestones (`#1`–`#29`).
+See the full **[Architecture Review](docs/architecture-review-and-roadmap.md)**, **[UI Design Review](docs/ui-design-review.md)**, and **[Wiki](https://github.com/punkueberfall/BikeTourPlanner/wiki)** for system diagrams, design decisions and past milestones.
 
 ---
 

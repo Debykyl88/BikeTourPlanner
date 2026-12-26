@@ -6,7 +6,7 @@
 
 ## Release History (Retrospective)
 
-### v1.0 — Public Open-Source Foundation (`graphhopper` branch, 2026-12-26)
+### v1.0 — Public Open-Source Foundation (tag `archive/graphhopper-v1.0`, 2026-12-26)
 - **Initial Release (`d4c6cec`):**
   - Local **GraphHopper 11** routing engine (`bike` profile in Landmarks/LM mode with SRTM elevation) + Windows 1-click launcher (`Starten.cmd` / `start.ps1`).
   - **Sketch-to-Route & Tap-to-Route:** Freehand mouse/pen/touch drawing with a single 0–100 fidelity slider, automatic dead-end pruning, point dragging/removal, and undo/redo (`Ctrl+Z`).
@@ -20,7 +20,7 @@
 - **BRouter Engine Migration (`0a44457`):** Replaced GraphHopper with **BRouter 1.7.11** + single tunable profile (`routing/profiles/ride.brf`) using worldwide 5×5° `.rd5` tiles with zero graph import; removed `@turf/buffer` / `@turf/jsts`, cutting main JS bundle from 582 kB to **294.8 kB**.
 - **Water & Timeout Resilience (`77e5836`):** Added 8 s local / 20 s NAS per-route time limits, skipped retrying timed-out searches, and dropped lake-detour directions exceeding 2× target length.
 - **Direct Portainer NAS Build (`6ea365a`–`9667dec`):** Added multi-stage `nas/Dockerfile` (with SHA-256 verification for BRouter), automatic `.rd5` tile bootstrapping (`nas/routing.sh`), and strict `location = /brouter` proxy isolation in `nas/nginx.conf`.
-- **Promoted to `main` (`b38ecaa`):** Merged `brouter` onto `main` while preserving GraphHopper 11 on the `graphhopper` branch.
+- **Promoted to `main` (`b38ecaa`):** Merged `brouter` onto `main` while preserving GraphHopper 11, now in the tag `archive/graphhopper-v1.0`.
 
 ### v1.2 — Architecture Hardening, Usability Polish & Cycling Features (2026-12-26)
 - **Performance & Routing Resilience ([#1](https://github.com/punkueberfall/BikeTourPlanner/issues/1), [#2](https://github.com/punkueberfall/BikeTourPlanner/issues/2)):** Memoized suggestion riding times in `Planner.tsx`, bounded `suggest()` concurrency (`MAX_CONCURRENCY = 6`) with live search progress (`done/total`), and added a 30 s client-side `AbortSignal` timeout in `routing.ts`.
@@ -34,16 +34,23 @@
 - **Wind-Optimized Loop Discovery, Weather Analysis & Right-Click Pan ([#15](https://github.com/punkueberfall/BikeTourPlanner/issues/15)):** Opt-in *"Rückenwind heim (Live-Wind)"* loop ranking in Find mode (`windPenalty` in `suggest.ts`), richer Open-Meteo weather card (condition, gusts, precipitation, outbound vs. return wind analysis & reverse hint in `RouteDetail`), and right-click map panning without 3D drag-rotation.
 - **Multi-User Cloudflare Access Sync Isolation ([#16](https://github.com/punkueberfall/BikeTourPlanner/issues/16)):** Automatic per-user tour storage (`users/<sha256>.json`) from `Cf-Access-Authenticated-User-Email` in `nas/sync.mjs`, optional `PRIMARY_USER` binding to the LAN `tours.json` file, and active-user display via `X-Sync-User` in `SyncStatus.tsx`.
 - **Sidebar Visual Harmony & Elevation Profile Warning Markers ([#17](https://github.com/punkueberfall/BikeTourPlanner/issues/17), [#18](https://github.com/punkueberfall/BikeTourPlanner/issues/18)):** 12-column flush grid for the 7 ridge-profile cards, unified uppercase section labels, golden selection ring, custom Lucide dropdown chevron, and interactive `!` closure/snow markers directly on the elevation panorama (`RouteHero`) synced with clickable `km`-badged warning cards.
-- **Excellence Sprints — Security, Workflow & Architecture ([#20](https://github.com/punkueberfall/BikeTourPlanner/issues/20)–[#25](https://github.com/punkueberfall/BikeTourPlanner/issues/25)):**
+- **Security, Workflow & Architecture ([#20](https://github.com/punkueberfall/BikeTourPlanner/issues/20)–[#25](https://github.com/punkueberfall/BikeTourPlanner/issues/25)):**
   - **Security & NAS Hardening (`#20`, `#21`):** Cryptographic RS256 `Cf-Access-Jwt-Assertion` JWKS verification (`CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD`), non-poisonable sync queue with pre-queue body reads & prototype-pollution protection, strict `Content-Security-Policy` (`script-src 'self'` via external `theme.js`) + consistent Nginx headers, `.rd5` content/size validation + orphan cleanup, and non-root `routing` container with `no-new-privileges` & `cap_drop: ALL`.
   - **UX & Workflow Polish (`#22`, `#23`):** Structural `isPlanSaved` check across reloads/syncs, non-clobbering Undo toast stack, search cancel button, `Space`-pan blur reset, `clear()` Undo preserving tour name/ID, 1-click *„Richtung umkehren“* on the live-wind tip, tour search/sort/inline rename, slow tile-load hint, and clean sibling ARIA warning buttons on `RouteHero`.
   - **Modularity & CI (`#24`, `#25`, `#27`–`#29`):** Modularized `styles.css` into `web/src/styles/*`, extracted `ui/map/drawing.ts` & `ui/planner/FindPanel.tsx`, memoized `YearClimb`, capped client caches, pinned all Docker base images by SHA-256 digest + enforced `read_only: true` + `tmpfs` on `web`/`sync` (`#27`), added Prettier CI check + scheduled/manual Headless Chrome E2E workflow (`.github/workflows/e2e.yml`, `#28`), and added drag-and-drop/keyboard waypoint reordering + direct yellow route-line dragging to insert/shape via points (`#29`, `77` unit/contract/UI tests passing).
+
+### v1.3 — Review Fixes (2026-12-26)
+- **Data safety (`#41`–`#47`, `#50`):** rides and tours survive syncing, importing and saving; tours of different accounts stay apart.
+- **Sync (`#44`, `#62`, `#63`):** only changed tours are transferred, unverified e-mail headers are refused, malformed URLs no longer stop the server.
+- **Closure checks (`#48`, `#56`):** long routes are checked completely, and the app says what it could not check.
+- **Map & planning (`#49`, `#51`–`#53`, `#57`, `#58`):** drawn dead-end roads are ridden to the end, searches no longer replace a drawing, failed searches name the reason.
+- **CI (`#54`, `#55`):** every pull request builds and starts the Docker images; the headless Chrome check runs weekly.
 
 ---
 
 ## Upcoming Roadmap
 
-All planned architecture, security, usability, and cycling-feature issues (`#1`–`#29`) are complete! New ideas and bug reports are tracked in [GitHub Issues](https://github.com/punkueberfall/BikeTourPlanner/issues).
+New ideas and bug reports are tracked in [GitHub Issues](https://github.com/punkueberfall/BikeTourPlanner/issues).
 
 ---
 
