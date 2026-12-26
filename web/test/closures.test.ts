@@ -128,7 +128,17 @@ describe('pass & road closure checks', () => {
             expect((await ask(bad)).status).toBe(400)
         expect(fetchImpl).not.toHaveBeenCalled()
         const boxes = '15.41,47.01,15.48,47.08;15.6,47,15.7,47.1'
-        expect([(await ask(boxes)).status, (await ask(boxes)).status]).toEqual([502, 502])
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        let minutes = 0
+        const start = Date.now()
+        vi.spyOn(Date, 'now').mockImplementation(() => start + minutes * 60_000)
+        expect((await ask(boxes)).status).toBe(502)
+        minutes = 4
+        expect((await ask(boxes)).status).toBe(502)
+        expect(fetchImpl).toHaveBeenCalledTimes(1) // a failing service gets a break
+        minutes = 6
+        expect((await ask(boxes)).status).toBe(502)
+        minutes = 12
         expect(await ask(boxes)).toEqual({ status: 200, body: good })
         expect(await ask(boxes)).toEqual({ status: 200, body: good })
         expect(fetchImpl).toHaveBeenCalledTimes(3)
