@@ -4,11 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error plain ESM module in nas/
-import { normalizeTomTomIncidents, parseBbox } from '../../nas/closures.mjs'
+import { createOsmClosures, normalizeTomTomIncidents, parseBbox } from '../../nas/closures.mjs'
 // @ts-expect-error plain ESM module in nas/
 import { createSyncServer } from '../../nas/sync.mjs'
 import {
+    boxesAlong,
+    checkRouteClosures,
     clearClosureCache,
+    isNear,
     matchIncidentsToRoute,
     nearestProfileIndex,
     parseSeasonalClosure,
@@ -33,6 +36,115 @@ describe('pass & road closure checks', () => {
         })
         expect(parseSeasonalClosure('no @ snow', winter)).toMatchObject({ active: false, snowOnly: true })
         expect(parseSeasonalClosure('yes @ (Jun-Sep)', winter)).toBeNull()
+    })
+
+    it('reads each clause of a restriction, the last matching one counts', () => {
+        const at = (month: number) => new Date(2026, month - 1, 15)
+        const active = (rule: string, month: number) => parseSeasonalClosure(rule, at(month))?.active
+        for (const rule of ['yes @ (May-Oct); no @ (Nov-Apr)', 'no @ (Nov-Apr); yes @ (May-Oct)'])
+            expect([active(rule, 7), active(rule, 12)]).toEqual([false, true])
+        expect(active('no @ (Oct-May); yes @ (Dec-Jan)', 12)).toBe(false)
+        expect(active('no @ (Mo-Fr 07:00-09:00; Sa 08:00-12:00)', 7)).toBeUndefined()
+        // snow counts while the season is open
+        expect(parseSeasonalClosure('no @ (Nov-Apr); no @ snow', at(7))).toMatchObject({ snowOnly: true })
+        expect(parseSeasonalClosure('no @ snow; no @ (Nov-Apr)', at(12))).toMatchObject({ active: true })
+    })
+
+    it('finds a point between two distant samples of the route', () => {
+        const line: [number, number][] = [
+            [15, 47],
+            [15.01, 47],
+        ]
+        expect(isNear([15.005, 47.0005], line, 80)).toBe(true) // 380 m from either end, 56 m from the line
+        expect(isNear([15.005, 47.001], line, 80)).toBe(false)
+        expect(isNear([15.02, 47], line, 80)).toBe(false)
+        expect(isNear([15, 47], [[15, 47]], 80)).toBe(true)
+    })
+
+    it('covers a long route with boxes that TomTom accepts', () => {
+        const route = Array.from({ length: 600 }, (_, i): [number, number] => [10 + i / 120, 45 + i / 200])
+        const boxes = boxesAlong(route)
+        expect(boxes.length).toBeGreaterThan(2)
+        for (const [w, s, e, n] of boxes)
+            // the NAS rounds outwards to 0.05°
+            expect((e - w + 0.1) * 111.3 * Math.cos((s * Math.PI) / 180) * (n - s + 0.1) * 111.3).toBeLessThan(10_000)
+        for (let i = 1; i < route.length; i++)
+            expect(
+                boxes.some(([w, s, e, n]) =>
+                    [route[i - 1], route[i]].every(([x, y]) => x >= w && x <= e && y >= s && y <= n),
+                ),
+            ).toBe(true)
+        expect(boxesAlong([[15, 47]])).toHaveLength(1)
+    })
+
+    it('says what it could not check, and asks again next time', async () => {
+        const profile = {
+            step: 100,
+            elevation: [400, 500, 400],
+            position: [
+                [15.4, 47],
+                [15.41, 47],
+                [15.42, 47],
+            ] as [number, number][],
+        }
+        const json = (body: unknown, status = 200) =>
+            new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+        let broken = true
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.startsWith('/api/osm')) return broken ? json({}, 502) : json({ elements: [] })
+            if (url.startsWith('/api/')) return broken ? json({}, 502) : json({ enabled: true, incidents: [] })
+            if (url.includes('overpass')) return json({ elements: [] })
+            return broken ? json({}, 500) : json({ current: { temperature_2m: 12, snow_depth: 0 } })
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        expect(await checkRouteClosures(profile)).toMatchObject({
+            warnings: [],
+            unchecked: ['Live-Sperren', 'Wintersperren und Baustellen', 'Schnee und Frost'],
+        })
+        broken = false
+        expect(await checkRouteClosures(profile)).toEqual({ warnings: [], tomtomEnabled: true, unchecked: [] })
+        const calls = fetchMock.mock.calls.length
+        await checkRouteClosures(profile)
+        expect(fetchMock).toHaveBeenCalledTimes(calls)
+        // the app without a NAS answers every address with its own page
+        clearClosureCache()
+        vi.stubGlobal('fetch', async (url: string) =>
+            url.startsWith('/api/')
+                ? new Response('<html>', { headers: { 'Content-Type': 'text/html' } })
+                : fetchMock(url),
+        )
+        expect(await checkRouteClosures(profile)).toMatchObject({ tomtomEnabled: false, unchecked: [] })
+    })
+
+    it('asks Overpass once per area, says who is asking, and passes failures on', async () => {
+        const good = { elements: [{ type: 'way', id: 1 }] }
+        const answers = [new Response('', { status: 406 }), Response.json({ elements: [], remark: 'timed out' })]
+        const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => answers.shift() ?? Response.json(good))
+        const ask = createOsmClosures({ fetchImpl })
+        for (const bad of ['', 'x', '15,47,15.1', Array(13).fill('15,47,15.1,47.1').join(';')])
+            expect((await ask(bad)).status).toBe(400)
+        expect(fetchImpl).not.toHaveBeenCalled()
+        const boxes = '15.41,47.01,15.48,47.08;15.6,47,15.7,47.1'
+        expect([(await ask(boxes)).status, (await ask(boxes)).status]).toEqual([502, 502])
+        expect(await ask(boxes)).toEqual({ status: 200, body: good })
+        expect(await ask(boxes)).toEqual({ status: 200, body: good })
+        expect(fetchImpl).toHaveBeenCalledTimes(3)
+        const { headers, body } = fetchImpl.mock.calls[0][1]
+        expect((headers as Record<string, string>)['User-Agent']).toMatch(/^BikeTourPlanner/)
+        expect(new URLSearchParams(String(body)).get('data')).toContain(
+            'way["highway"="construction"](47,15.4,47.1,15.5);',
+        )
+    })
+
+    it('does not remember a check that was cancelled', async () => {
+        const profile = { step: 0, elevation: [0], position: [[15.4, 47]] as [number, number][] }
+        const cancelled = AbortSignal.abort()
+        vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+            init.signal!.throwIfAborted()
+            return new Response('{"enabled":true,"current":{}}', { headers: { 'Content-Type': 'application/json' } })
+        })
+        expect((await checkRouteClosures(profile, '', cancelled)).unchecked).toHaveLength(3)
+        expect((await checkRouteClosures(profile)).unchecked).toEqual([])
     })
 
     it('matches only incidents intersecting the route corridor', () => {

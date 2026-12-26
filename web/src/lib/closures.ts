@@ -1,5 +1,5 @@
 import type { Profile } from './profile'
-import { metres, type Point2 } from './routing'
+import { metres, withTimeout, type Point2 } from './routing'
 
 export interface RouteWarning {
     id: string
@@ -16,7 +16,11 @@ export interface RouteWarning {
 export interface ClosureReport {
     warnings: RouteWarning[]
     tomtomEnabled: boolean
+    /** what could not be checked, so that no warning is not mistaken for no closure */
+    unchecked: string[]
 }
+
+export const NO_REPORT: ClosureReport = { warnings: [], tomtomEnabled: false, unchecked: [] }
 
 export interface RawIncident {
     id: string
@@ -41,24 +45,31 @@ const MONTHS: Record<string, number> = {
     dec: 12,
 }
 
+interface SeasonalRule {
+    active: boolean
+    snowOnly: boolean
+    label: string
+}
+
 /**
- * Evaluates an OSM conditional restriction like `no @ (Nov-May)` or `no @ (Oct 15-May 15)`
+ * Evaluates an OSM conditional restriction like `no @ (Nov-May)` or `yes @ (May-Oct); no @ (Nov-Apr)`
  * against `now`. Returns `{ active, label }` if a closure rule is recognized.
  */
-export function parseSeasonalClosure(
-    expr: string,
-    now = new Date(),
-): { active: boolean; snowOnly: boolean; label: string } | null {
-    const clean = expr.trim()
-    if (!/\b(no|private|destination)\b/i.test(clean)) return null
-    const at = clean.indexOf('@')
-    if (at < 0) return null
-    const cond = clean
-        .slice(at + 1)
-        .replace(/[()]/g, '')
-        .trim()
-    if (!cond) return null
+export function parseSeasonalClosure(expr: string, now = new Date()): SeasonalRule | null {
+    // clauses are separated by semicolons, but opening hours in parentheses contain them too
+    return expr.split(/;(?![^(]*\))/).reduce<SeasonalRule | null>((closure, clause) => {
+        const at = clause.indexOf('@')
+        const rule = at < 0 ? null : parseCondition(clause.slice(at + 1).replace(/[()]/g, ''), now)
+        if (!rule) return closure
+        if (/\b(no|private|destination)\b/i.test(clause.slice(0, at)))
+            return !closure || rule.active || (rule.snowOnly && !closure.active) ? rule : closure
+        // of several matching clauses the last one counts
+        return closure && rule.active ? { ...closure, active: false, snowOnly: false } : closure
+    }, null)
+}
 
+function parseCondition(condition: string, now: Date): SeasonalRule | null {
+    const cond = condition.trim()
     if (/\bsnow\b|\bwinter\b/i.test(cond) && !/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i.test(cond)) {
         return { active: false, snowOnly: true, label: cond }
     }
@@ -93,28 +104,49 @@ export function nearestProfileIndex(point: Point2, positions: Point2[]): number 
     return bestIdx
 }
 
-/** Minimum distance (metres) from `point` to a sampled polyline. */
-export function distanceToPolyline(point: Point2, line: Point2[]): number {
-    let best = Infinity
-    for (let i = 0; i < line.length; i++) {
-        const d = metres(point, line[i])
-        if (d < best) best = d
-    }
-    return best
+/** Whether the line passes within `maxM` metres; measured to its segments, which are over 300 m long on long routes. */
+export function isNear(point: Point2, line: Point2[], maxM: number): boolean {
+    const margin = maxM / 111_000
+    const squeeze = Math.cos((point[1] * Math.PI) / 180)
+    return line.some((b, i) => {
+        const a = line[Math.max(0, i - 1)]
+        if (Math.min(a[1], b[1]) > point[1] + margin || Math.max(a[1], b[1]) < point[1] - margin) return false
+        const [dx, dy] = [(b[0] - a[0]) * squeeze, b[1] - a[1]]
+        const along = ((point[0] - a[0]) * squeeze * dx + (point[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)
+        const t = Math.min(1, Math.max(0, along))
+        return metres(point, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) <= maxM
+    })
 }
 
-function bboxOf(points: Point2[], padDeg = 0.01): [number, number, number, number] {
-    let minLon = Infinity
-    let minLat = Infinity
-    let maxLon = -Infinity
-    let maxLat = -Infinity
-    for (const [lon, lat] of points) {
-        if (lon < minLon) minLon = lon
-        if (lon > maxLon) maxLon = lon
-        if (lat < minLat) minLat = lat
-        if (lat > maxLat) maxLat = lat
-    }
-    return [minLon - padDeg, minLat - padDeg, maxLon + padDeg, maxLat + padDeg]
+type Box = [minLon: number, minLat: number, maxLon: number, maxLat: number]
+
+/** TomTom refuses more than 10,000 km²; the NAS rounds up to 0.05°, which adds to this. */
+const MAX_BOX_M2 = 5_000 * 1e6
+/** more would run into the rate limit of the NAS */
+const MAX_BOXES = 12
+
+/** Boxes that together cover the route, each small enough for the services. */
+export function boxesAlong(points: Point2[], padDeg = 0.01): Box[] {
+    const boxes: Box[] = []
+    let box: Box | null = null
+    points.forEach((p, i) => {
+        const add = ([a, b, c, d]: Box): Box => [
+            Math.min(a, p[0]),
+            Math.min(b, p[1]),
+            Math.max(c, p[0]),
+            Math.max(d, p[1]),
+        ]
+        const next = box && add(box)
+        if (next && metres([next[0], next[1]], [next[2], next[1]]) * (next[3] - next[1]) * 111_320 <= MAX_BOX_M2)
+            box = next
+        else {
+            if (box) boxes.push(box)
+            const from = points[Math.max(0, i - 1)]
+            box = add([...from, ...from])
+        }
+    })
+    if (box) boxes.push(box)
+    return boxes.map(([a, b, c, d]) => [a - padDeg, b - padDeg, c + padDeg, d + padDeg])
 }
 
 const MOTORWAY_TOKEN_RE = /(?:^|[\s/,·(])(?:A\d{1,3}[a-z]?|S\d{1,2}|M\d{1,2}|AP-\d+)(?=$|[\s/,·)])/i
@@ -132,18 +164,7 @@ export function matchIncidentsToRoute(incidents: RawIncident[], routePoints: Poi
     for (const inc of incidents) {
         if (!inc.coords.length) continue
         if (isMotorwayText(inc.title, inc.detail)) continue
-        // Sample incident vertices to avoid quadratic explosion on long closures
-        const step = Math.max(1, Math.floor(inc.coords.length / 25))
-        let hit: Point2 | null = null
-        for (let i = 0; i < inc.coords.length; i += step) {
-            if (distanceToPolyline(inc.coords[i], routePoints) <= maxDistM) {
-                hit = inc.coords[i]
-                break
-            }
-        }
-        if (!hit && distanceToPolyline(inc.coords[inc.coords.length - 1], routePoints) <= maxDistM) {
-            hit = inc.coords[inc.coords.length - 1]
-        }
+        const hit = inc.coords.find(c => isNear(c, routePoints, maxDistM))
         if (!hit) continue
         out.push({
             id: `tt-${inc.id}`,
@@ -158,26 +179,40 @@ export function matchIncidentsToRoute(incidents: RawIncident[], routePoints: Poi
     return out
 }
 
+/** Asks the NAS; null when there is none, because then nobody answers or the app itself does. */
+async function askNas<T>(path: string, token: string, ms: number, signal?: AbortSignal): Promise<T | null> {
+    const headers: Record<string, string> = {}
+    if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`
+    const res = await fetch(path, { headers, signal: withTimeout(ms, signal) })
+    if (res.status === 404) return null
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return res.headers.get('content-type')?.includes('json') ? res.json() : null
+}
+
+const bboxOf = (box: Box) => box.map(v => v.toFixed(4)).join(',')
+
 async function fetchTomTomWarnings(
     routePoints: Point2[],
     token: string,
     signal?: AbortSignal,
-): Promise<{ enabled: boolean; warnings: RouteWarning[] }> {
-    const bbox = bboxOf(routePoints, 0.01)
-    if (bbox[2] - bbox[0] > 3.8 || bbox[3] - bbox[1] > 3.8) return { enabled: false, warnings: [] }
+): Promise<{ enabled: boolean; warnings: RouteWarning[] } | null> {
+    const boxes = boxesAlong(routePoints)
+    if (boxes.length > MAX_BOXES) return null
     try {
-        const headers: Record<string, string> = {}
-        if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`
-        const res = await fetch(`/api/closures?bbox=${bbox.map(v => v.toFixed(4)).join(',')}`, {
-            headers,
-            signal: signal ?? AbortSignal.timeout(7000),
-        })
-        if (!res.ok) return { enabled: false, warnings: [] }
-        const json = (await res.json()) as { enabled?: boolean; incidents?: RawIncident[] }
-        if (!json.enabled) return { enabled: false, warnings: [] }
-        return { enabled: true, warnings: matchIncidentsToRoute(json.incidents ?? [], routePoints) }
+        const parts = await Promise.all(
+            boxes.map(async box => {
+                type Answer = { enabled?: boolean; incidents?: RawIncident[] }
+                const json = await askNas<Answer>(`/api/closures?bbox=${bboxOf(box)}`, token, 10_000, signal)
+                return json?.enabled ? (json.incidents ?? []) : null
+            }),
+        )
+        const incidents = new Map(parts.flatMap(p => p ?? []).map(i => [i.id, i]))
+        return {
+            enabled: parts.every(p => p !== null),
+            warnings: matchIncidentsToRoute([...incidents.values()], routePoints),
+        }
     } catch {
-        return { enabled: false, warnings: [] }
+        return null
     }
 }
 
@@ -191,36 +226,41 @@ async function fetchOsmSeasonalWarnings(
     routePoints: Point2[],
     hasSnowOrFrost: boolean,
     now: Date,
+    token: string,
     signal?: AbortSignal,
-): Promise<RouteWarning[]> {
-    const [minLon, minLat, maxLon, maxLat] = bboxOf(routePoints, 0.005)
-    // Skip very huge cross-country bboxes so Overpass stays fast & polite
-    if (maxLon - minLon > 1.5 || maxLat - minLat > 1.5) return []
-    const s = `${minLat.toFixed(4)},${minLon.toFixed(4)},${maxLat.toFixed(4)},${maxLon.toFixed(4)}`
-    const query = `[out:json][timeout:8];(way["access:conditional"](${s});way["bicycle:conditional"](${s});way["motor_vehicle:conditional"]["mountain_pass"="yes"](${s});way["highway"="construction"](${s}););out tags geom;`
+): Promise<RouteWarning[] | null> {
+    const boxes = boxesAlong(routePoints, 0.005)
+    // Skip very huge cross-country routes so Overpass stays fast & polite
+    if (boxes.length > MAX_BOXES) return null
+    const ways = boxes.map(box => {
+        const [w, s, e, n] = box.map(v => v.toFixed(4))
+        const area = `(${s},${w},${n},${e})`
+        return `way["access:conditional"]${area};way["bicycle:conditional"]${area};way["motor_vehicle:conditional"]["mountain_pass"="yes"]${area};way["highway"="construction"]${area};`
+    })
+    const query = `[out:json][timeout:8];(${ways.join('')});out tags geom;`
+    type Answer = { elements?: OverpassWay[]; remark?: string }
     try {
-        const res = await fetch('https://overpass-api.de/api/interpreter', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `data=${encodeURIComponent(query)}`,
-            signal: signal ?? AbortSignal.timeout(9000),
-        })
-        if (!res.ok) return []
-        const json = (await res.json()) as { elements?: OverpassWay[] }
+        const path = `/api/osm-closures?bbox=${encodeURIComponent(boxes.map(bboxOf).join(';'))}`
+        let json = await askNas<Answer>(path, token, 14_000, signal)
+        if (!json) {
+            const res = await fetch('https://overpass-api.de/api/interpreter', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `data=${encodeURIComponent(query)}`,
+                signal: withTimeout(12_000, signal),
+            })
+            if (!res.ok) return null
+            json = (await res.json()) as Answer
+        }
+        // Overpass reports its own timeout with status 200 and whatever it found until then
+        if (json.remark) return null
         const seenNames = new Set<string>()
         const warnings: RouteWarning[] = []
         for (const el of json.elements ?? []) {
             const tags = el.tags ?? {}
             const coords: Point2[] = (el.geometry ?? []).map(g => [g.lon, g.lat])
             if (!coords.length) continue
-            const step = Math.max(1, Math.floor(coords.length / 15))
-            let hit: Point2 | null = null
-            for (let i = 0; i < coords.length; i += step) {
-                if (distanceToPolyline(coords[i], routePoints) <= 55) {
-                    hit = coords[i]
-                    break
-                }
-            }
+            const hit = coords.find(c => isNear(c, routePoints, 55))
             if (!hit) continue
 
             const roadName = tags.name || tags.ref || 'Abschnitt auf der Strecke'
@@ -260,7 +300,7 @@ async function fetchOsmSeasonalWarnings(
         }
         return warnings
     } catch {
-        return []
+        return null
     }
 }
 
@@ -268,11 +308,11 @@ async function fetchSummitSnowWarning(
     point: Point2,
     elevationM?: number,
     signal?: AbortSignal,
-): Promise<{ warning: RouteWarning | null; snowOrFrost: boolean }> {
+): Promise<{ warning: RouteWarning | null; snowOrFrost: boolean } | null> {
     try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${point[1].toFixed(4)}&longitude=${point[0].toFixed(4)}&current=temperature_2m,snow_depth`
-        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(6000) })
-        if (!res.ok) return { warning: null, snowOrFrost: false }
+        const res = await fetch(url, { signal: withTimeout(6000, signal) })
+        if (!res.ok) return null
         const json = (await res.json()) as { current?: { temperature_2m?: number; snow_depth?: number } }
         const temp = json.current?.temperature_2m
         const snowM = json.current?.snow_depth ?? 0
@@ -312,7 +352,7 @@ async function fetchSummitSnowWarning(
         }
         return { warning: null, snowOrFrost: false }
     } catch {
-        return { warning: null, snowOrFrost: false }
+        return null
     }
 }
 
@@ -340,7 +380,7 @@ export async function checkRouteClosures(
     now = new Date(),
 ): Promise<ClosureReport> {
     const points = profile.position
-    if (!points.length) return { warnings: [], tomtomEnabled: false }
+    if (!points.length) return NO_REPORT
     const key = routeKey(points)
     const hit = reportCache.get(key)
     if (hit && Date.now() - hit.at < CLIENT_CACHE_MS) return hit.report
@@ -355,17 +395,24 @@ export async function checkRouteClosures(
         fetchTomTomWarnings(points, token, signal),
         fetchSummitSnowWarning(peakPoint, peakElev, signal),
     ])
-    const osm = await fetchOsmSeasonalWarnings(points, snow.snowOrFrost, now, signal)
+    const osm = await fetchOsmSeasonalWarnings(points, !!snow?.snowOrFrost, now, token, signal)
 
-    const snowWarning = snow.warning ? [{ ...snow.warning, at: peakIdx }] : []
-    const roadWarnings = [...tt.warnings, ...osm].map(w => ({
+    const snowWarning = snow?.warning ? [{ ...snow.warning, at: peakIdx }] : []
+    const roadWarnings = [...(tt?.warnings ?? []), ...(osm ?? [])].map(w => ({
         ...w,
         at: w.at ?? nearestProfileIndex(w.point, points),
     }))
     const warnings = [...roadWarnings, ...snowWarning].sort((a, b) =>
         a.severity === b.severity ? (a.at ?? 0) - (b.at ?? 0) : a.severity === 'danger' ? -1 : 1,
     )
-    const report: ClosureReport = { warnings, tomtomEnabled: tt.enabled }
+    const unchecked = [!tt && 'Live-Sperren', !osm && 'Wintersperren und Baustellen', !snow && 'Schnee und Frost']
+    const report: ClosureReport = {
+        warnings,
+        // a failed check is no reason to recommend a key
+        tomtomEnabled: tt?.enabled ?? true,
+        unchecked: unchecked.filter(u => u !== false),
+    }
+    if (report.unchecked.length) return report
     reportCache.set(key, { at: Date.now(), report })
     if (reportCache.size > MAX_REPORT_CACHE) {
         const oldest = reportCache.keys().next().value

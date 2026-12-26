@@ -51,8 +51,9 @@ services:
       # Recommended for Cloudflare Access: verify Cf-Access-Jwt-Assertion signature cryptographically against JWKS
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
-      # Set to false if port 8788 is reachable without Cloudflare Access and you do not want raw email headers trusted
-      TRUST_CF_HEADERS: ${TRUST_CF_HEADERS:-true}
+      # Only without the two above: true believes the e-mail header (anybody who reaches port 8788 can forge it),
+      # false ignores it and keeps one common store; empty refuses requests that carry one
+      TRUST_CF_HEADERS: ${TRUST_CF_HEADERS:-}
       # Optional free TomTom key (same as Ortinga Drive) for live European pass/road closures
       TOMTOM_API_KEY: ${TOMTOM_API_KEY:-}
       NODE_OPTIONS: --max-old-space-size=384

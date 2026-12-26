@@ -16,7 +16,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { duration, hm, km, percent } from '../lib/format'
 import { findApproaches, type ClimbApproach } from '../lib/approaches'
-import { checkPassPoint, checkRouteClosures, type RouteWarning } from '../lib/closures'
+import { checkPassPoint, checkRouteClosures, NO_REPORT } from '../lib/closures'
 import type { PlaceResult } from '../lib/places'
 import { buildProfile, rideTimes } from '../lib/profile'
 import { RIDE_TYPES, rideType, WAYS, type RideType, type WaysId } from '../lib/rideTypes'
@@ -76,7 +76,7 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
     const [focus, setFocus] = useState<{ point: Point2; name: string; isPass?: boolean; seq: number } | null>(null)
     const [approaches, setApproaches] = useState<ClimbApproach[]>([])
     const [approachesLoading, setApproachesLoading] = useState(false)
-    const [warnings, setWarnings] = useState<RouteWarning[]>([])
+    const [{ warnings, unchecked }, setReport] = useState(NO_REPORT)
     const [slowRouting, setSlowRouting] = useState(false)
     const centre = useRef<Point2>(loadViewport()?.center ?? [15.4395, 47.0707])
     const search = useRef<AbortController>(undefined)
@@ -90,7 +90,7 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
         if (analysis) {
             const t = window.setTimeout(() => {
                 checkRouteClosures(analysis.profile, loadSyncToken(), controller.signal).then(r => {
-                    if (!controller.signal.aborted) setWarnings(r.warnings)
+                    if (!controller.signal.aborted) setReport(r)
                 })
             }, 400)
             return () => {
@@ -100,11 +100,11 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
         }
         if (focus?.isPass) {
             checkPassPoint(focus.point, loadSyncToken(), controller.signal).then(r => {
-                if (!controller.signal.aborted) setWarnings(r.warnings)
+                if (!controller.signal.aborted) setReport(r)
             })
             return () => controller.abort()
         }
-        setWarnings([])
+        setReport(NO_REPORT)
         return () => controller.abort()
     }, [analysis, focus])
     useEffect(
@@ -526,6 +526,14 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
                                 Details
                             </a>
                         )}
+                    </div>
+                )}
+                {!warnings.length && unchecked.length > 0 && state.route && !state.error && (
+                    <div className="map-warning warning-warn" role="status">
+                        <span>Sperren ließen sich nicht vollständig prüfen.</span>
+                        <a className="link" href="#/strecke">
+                            Details
+                        </a>
                     </div>
                 )}
                 {state.error && (

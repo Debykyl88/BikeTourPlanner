@@ -3,7 +3,7 @@ import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { createClosuresProxy } from './closures.mjs'
+import { createClosuresProxy, createOsmClosures } from './closures.mjs'
 import { createTileManager } from './tiles.mjs'
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024
@@ -286,7 +286,8 @@ export function createSyncServer({
     primaryUser = process.env.PRIMARY_USER || '',
     cfTeamDomain = process.env.CF_ACCESS_TEAM_DOMAIN || '',
     cfAud = process.env.CF_ACCESS_AUD || '',
-    trustCfHeaders = process.env.TRUST_CF_HEADERS !== 'false',
+    // true: believe the e-mail header, false: ignore it, undefined: refuse it, because anybody could have sent it
+    trustCfHeaders = { true: true, false: false }[process.env.TRUST_CF_HEADERS],
     tomtomKey = process.env.TOMTOM_API_KEY || '',
     brouterUpstream = process.env.BROUTER_UPSTREAM || '',
     segmentsDir = process.env.SEGMENTS_DIR || '',
@@ -296,6 +297,7 @@ export function createSyncServer({
 } = {}) {
     const tiles = createTileManager({ segmentsDir, tileBaseUrl, enabled: autoDownloadTiles, fetchImpl })
     const closures = createClosuresProxy({ tomtomKey, fetchImpl })
+    const osmClosures = createOsmClosures({ fetchImpl })
     const cfVerifier = createCfAccessVerifier({ teamDomain: cfTeamDomain, aud: cfAud, fetchImpl })
 
     /** Per-user store cache & serialized write queue keyed by resolved file path. */
@@ -375,11 +377,21 @@ export function createSyncServer({
             const check = await cfVerifier.verifyToken(jwt)
             return check.ok ? { ok: true, email: check.email } : { ok: false, email: '' }
         }
-        return { ok: true, email: trustCfHeaders ? extractCfUser(headers) : '' }
+        const email = extractCfUser(headers)
+        if (email && trustCfHeaders === undefined) {
+            console.error('[sync] refused an unverified Cloudflare Access e-mail. Set CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD.')
+            throw new Error('Unverified user')
+        }
+        return { ok: true, email: trustCfHeaders ? email : '' }
     }
 
     const server = createServer((req, res) => {
-        const url = new URL(req.url ?? '/', 'http://localhost')
+        let url
+        try {
+            url = new URL(req.url ?? '/', 'http://localhost')
+        } catch {
+            return respond(res, 400, JSON.stringify({ error: 'Invalid URL' }))
+        }
         if (url.pathname === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
             return respond(res, 200, JSON.stringify({ ok: true }))
         }
@@ -424,6 +436,11 @@ export function createSyncServer({
                 .fetchClosures(url.searchParams.get('bbox'))
                 .then(r => respond(res, r.status, JSON.stringify(r.body)))
                 .catch(() => respond(res, 502, JSON.stringify({ error: 'Closures check failed' })))
+            return
+        }
+
+        if (url.pathname === '/api/osm-closures' && req.method === 'GET') {
+            osmClosures(url.searchParams.get('bbox')).then(r => respond(res, r.status, JSON.stringify(r.body)))
             return
         }
 
@@ -503,9 +520,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const server = createSyncServer()
     server.listen(port, '0.0.0.0', () => {
         console.log(`BikeTourPlanner sync listening on :${port}`)
-        if (!process.env.CF_ACCESS_TEAM_DOMAIN && process.env.TRUST_CF_HEADERS !== 'false') {
+        if (!process.env.CF_ACCESS_TEAM_DOMAIN && process.env.TRUST_CF_HEADERS === 'true') {
             console.log(
-                '[security] Tip: set CF_ACCESS_TEAM_DOMAIN & CF_ACCESS_AUD to cryptographically verify Cf-Access-Jwt-Assertion.',
+                '[security] TRUST_CF_HEADERS=true: everybody who reaches this port directly can read and change the tours of any user.',
             )
         }
     })

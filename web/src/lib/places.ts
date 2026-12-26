@@ -1,5 +1,5 @@
 import type { Climb, Profile } from './profile'
-import { metres, type Point2 } from './routing'
+import { metres, withTimeout, type Point2 } from './routing'
 
 export interface PlaceResult {
     name: string
@@ -75,7 +75,7 @@ export async function reversePlace(point: Point2, signal?: AbortSignal): Promise
     if (hit !== undefined) return hit
     try {
         const url = `${PHOTON}/reverse?lat=${point[1].toFixed(5)}&lon=${point[0].toFixed(5)}&lang=de&radius=0.5&limit=6`
-        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(5000) })
+        const res = await fetch(url, { signal: withTimeout(5000, signal) })
         if (!res.ok) return ''
         const json = (await res.json()) as { features?: PhotonFeature[] }
         const name = pickPlaceName(json.features ?? [])
@@ -142,7 +142,7 @@ export async function searchPlaces(query: string, bias?: Point2, signal?: AbortS
         params.set('lon', bias[0].toFixed(4))
         params.set('lat', bias[1].toFixed(4))
     }
-    const res = await fetch(`${PHOTON}/api?${params.toString()}`, { signal: signal ?? AbortSignal.timeout(6000) })
+    const res = await fetch(`${PHOTON}/api?${params.toString()}`, { signal: withTimeout(6000, signal) })
     if (!res.ok) return []
     const json = (await res.json()) as { features?: PhotonFeature[] }
     const out: PlaceResult[] = []
