@@ -33,6 +33,20 @@ describe.runIf(import.meta.env.MODE === 'live')('live routing', () => {
         console.log(`fidelity ${fidelity}: ${(route.distance / 1000).toFixed(1)} km, +${route.ascend.toFixed(0)} m`)
     })
 
+    it.each([0, 55, 100])('rides a drawn dead-end road to its end at fidelity %i', async fidelity => {
+        // up Plabutsch and back, drawn a little beside the road
+        const up = await fetchRoute(planSketch([[GRAZ], [[15.3866, 47.0893]]], 50, 'tour')!)
+        const drawn = up.coords.filter((_, i) => i % 8 === 0 || i === up.coords.length - 1)
+        const beside = (east: number) => drawn.map(([x, y]): Point2 => [x + east, y])
+        const route = await fetchRoute(planSketch([[...beside(0), ...beside(0.0005).reverse()]], fidelity, 'tour')!)
+        const missed = Math.min(...route.coords.map(c => metres(c, up.coords[up.coords.length - 1])))
+        console.log(
+            `fidelity ${fidelity}: ${(route.distance / 1000).toFixed(1)} km, ${missed.toFixed(0)} m from the end`,
+        )
+        expect(missed).toBeLessThan(120)
+        expect(route.distance).toBeLessThan(up.distance * 2.3)
+    })
+
     it.each(RIDE_TYPES.map(t => [t.id, t] as const))(
         'suggests %s routes of the wanted length',
         async (id, type) => {

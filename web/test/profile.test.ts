@@ -20,6 +20,12 @@ describe('findClimbs', () => {
         const e = [...ramp(400, 600, 30), ...ramp(600, 592, 3), ...ramp(592, 800, 30)]
         expect(findClimbs(buildProfile(line(e)))).toHaveLength(1)
     })
+    it('cuts off a flat end instead of losing the climb', () => {
+        const [climb, ...others] = findClimbs(buildProfile(line([...ramp(400, 470, 10), ...ramp(470, 495, 50)])))
+        expect(others).toEqual([])
+        expect(climb.grade).toBeGreaterThan(5)
+        expect(climb.length).toBeLessThan(1500)
+    })
     it('ignores flat and rolling terrain', () => {
         const e = Array.from({ length: 200 }, (_, i) => 400 + 10 * Math.sin(i / 8))
         expect(findClimbs(buildProfile(line(e)))).toEqual([])

@@ -197,10 +197,13 @@ export async function suggest(
     onProgress?.(0, tasks.length)
     const results = await runPool(tasks, MAX_CONCURRENCY, signal, onProgress)
     signal?.throwIfAborted()
-    // a direction may lead out of the map; a server that is down fails all of them
-    const offline = results.find(r => r.status === 'rejected' && r.reason instanceof RoutingError && r.reason.offline)
     const found = results.flatMap(r => (r.status === 'fulfilled' && r.value ? [r.value] : []))
-    if (!found.length && offline) throw (offline as PromiseRejectedResult).reason
+    // a direction may lead out of the map; only when all of them fail there is a reason to tell
+    if (!found.length) {
+        const reasons = results.flatMap(r => (r.status === 'rejected' ? [r.reason] : []))
+        const reason = reasons.find(r => r instanceof RoutingError && r.offline) ?? reasons[0]
+        if (reason) throw reason
+    }
     const usable = found.filter(s => lengthMiss(s.route, search) < 0.35)
     const exact = usable.filter(s => fits(s.route, search))
     return pickDiverse(exact.length ? exact : usable, search, 4)

@@ -73,6 +73,29 @@ it('takes both limits literally, and an open upper end as no limit', () => {
     expect(fits(r(50_000, 9000), { ...search, ascend: [400, Infinity] })).toBe(true)
 })
 
+it('tells why nothing was found, but only when every direction fails', async () => {
+    const answer = (text: string) => ({ status: 200, text: async () => text })
+    const missing = 'datafile E10_N45.rd5 not found'
+    vi.stubGlobal('fetch', async () => answer(missing))
+    await expect(suggest(search)).rejects.toThrow('Für diese Gegend ist keine Karte geladen.')
+    const track = JSON.stringify({
+        features: [
+            {
+                properties: {
+                    'track-length': '50000',
+                    'filtered ascend': '500',
+                    messages: [['Distance', 'WayTags']],
+                },
+                geometry: { coordinates: line([400, 400, 400]) },
+            },
+        ],
+    })
+    let n = 0
+    vi.stubGlobal('fetch', async () => answer(n++ % 2 ? track : missing))
+    expect((await suggest(search)).length).toBeGreaterThan(0)
+    vi.unstubAllGlobals()
+})
+
 it('corrects the length of a direction, but gives up on one that is far too long', async () => {
     const calls = async (km: number) => {
         const f = vi.fn(async () => ({

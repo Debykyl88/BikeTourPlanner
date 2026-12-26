@@ -125,6 +125,39 @@ export function joinStrokes(strokes: Stroke[]): Point2[] {
     return gap > 0 && gap < Math.min(400, total * 0.05) ? [...line, line[0]] : line
 }
 
+/** metres between the points in which turningPoints looks at a line */
+const GRID = 100
+
+/** Where a drawn line goes back the way it came, like to a summit; in metres along the line. */
+export function turningPoints(line: Point2[]): { at: number; point: Point2 }[] {
+    const grid: Point2[] = []
+    let next = 0
+    let walked = 0
+    for (let i = 1; i < line.length; i++) {
+        const [a, b] = [line[i - 1], line[i]]
+        const span = metres(a, b)
+        for (; next <= walked + span && span > 0; next += GRID) {
+            const t = (next - walked) / span
+            grid.push([round6(a[0] + (b[0] - a[0]) * t), round6(a[1] + (b[1] - a[1]) * t)])
+        }
+        walked += span
+    }
+    const tips: number[] = []
+    // from 800 m, because bends of a pass road look the same on a smaller scale
+    for (let arm = 8; arm <= grid.length / 2; arm *= 2) {
+        const gap = (i: number, reach = arm) => metres(grid[i - reach], grid[i + reach])
+        // a loop also meets itself after one round, but is wide in between
+        const folded = (i: number) => [arm, arm / 2, arm / 4].every(reach => gap(i, reach) < arm * GRID * 0.25)
+        const candidates = grid
+            .map((_, i) => i)
+            .slice(arm, -arm)
+            .filter(folded)
+        for (const i of candidates.sort((a, b) => gap(a) - gap(b)))
+            if (tips.every(t => Math.abs(t - i) > arm)) tips.push(i)
+    }
+    return tips.sort((a, b) => a - b).map(i => ({ at: i * GRID, point: grid[i] }))
+}
+
 /** Turns strokes into a routing request, or null while there is not enough to route. */
 export function planSketch(
     strokes: Stroke[],
@@ -147,10 +180,14 @@ export function planSketch(
     )
     points[0] = toPoint(line[0])
     points[points.length - 1] = toPoint(line[line.length - 1])
+    const turns = turningPoints(simple.geometry.coordinates.map(toPoint))
+    for (const turn of turns.toReversed())
+        points.splice(Math.min(count - 1, Math.ceil((turn.at / 1000 / total) * (count - 1))), 0, turn.point)
     return {
         points,
         typeId,
         flexible: true,
+        fixed: turns.map(t => t.point),
         extraCosts,
     }
 }
