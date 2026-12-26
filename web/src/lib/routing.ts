@@ -32,6 +32,8 @@ export interface RouteRequest {
     typeId: string
     /** interior points only shape the route: detours to them are cut, and out-of-reach ones are left out */
     flexible: boolean
+    /** those of `points` that a flexible route still has to reach */
+    fixed?: Point2[]
     extraCosts?: Costs[]
 }
 
@@ -90,7 +92,10 @@ const UNPAVED = new Set([
 
 function form(req: RouteRequest, points: Point2[]): string {
     const body = new URLSearchParams({
-        lonlats: points.map(p => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join('|'),
+        lonlats: points
+            // BRouter's "m" exempts a point from the correction below
+            .map(p => `${p[0].toFixed(6)},${p[1].toFixed(6)}${req.fixed?.includes(p) ? ',m' : ''}`)
+            .join('|'),
         profile: 'ride',
         format: 'geojson',
         alternativeidx: '0',

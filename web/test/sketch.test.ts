@@ -7,8 +7,48 @@ import {
     planSketch,
     reorderStrokes,
     routeInsertIndex,
+    turningPoints,
     type Stroke,
 } from '../src/lib/sketch'
+
+describe('turning points', () => {
+    /** [km east, km north] of Graz */
+    const at = (x: number, y: number): Point2 => [15.44 + x / 75.9, 47.07 + y / 111.3]
+    const near = (found: { point: Point2 }[], tip: Point2) =>
+        found.length === 1 &&
+        Math.hypot((found[0].point[0] - tip[0]) * 75.9, (found[0].point[1] - tip[1]) * 111.3) < 0.3
+
+    it('finds the end of a drawn dead-end road at any scale', () => {
+        expect(near(turningPoints([at(0, 0), at(5, 5), at(0.1, 0.1)]), at(5, 5))).toBe(true)
+        // side trip of 2 km on a long ride, with a round tip and 150 m between the lines
+        const trip = [at(0, 0), at(30, 0), at(30, 2), at(30.07, 2.05), at(30.15, 2), at(30.15, 0), at(70, 0)]
+        expect(near(turningPoints(trip), at(30.07, 2.05))).toBe(true)
+        expect(near(turningPoints([at(0, 0), at(40, 3), at(1, 1)]), at(40, 3))).toBe(true)
+    })
+
+    it('leaves loops, corners and bends of a pass road alone', () => {
+        const circle = Array.from({ length: 41 }, (_, i) =>
+            at(6 * Math.cos((i * Math.PI) / 20), 6 * Math.sin((i * Math.PI) / 20)),
+        )
+        expect(turningPoints(circle)).toEqual([])
+        expect(turningPoints([at(0, 0), at(10, 0), at(10, 8), at(0, 8), at(0, 0)])).toEqual([])
+        const bends = Array.from({ length: 12 }, (_, i) => at(i % 2 ? 0.5 : 0, i * 0.12))
+        expect(turningPoints(bends)).toEqual([])
+        expect(turningPoints([at(0, 0), at(0, 0)])).toEqual([])
+    })
+
+    it('puts the turning point in order between the shaping points', () => {
+        const plan = planSketch([[at(0, 0), at(6, 0), at(6, 9), at(6.05, 0), at(14, 0)]], 55, 'tour')!
+        expect(plan.fixed).toHaveLength(1)
+        const i = plan.points.indexOf(plan.fixed![0])
+        const north = plan.points.map(p => p[1])
+        expect(north[i]).toBeGreaterThanOrEqual(Math.max(...north) - 0.001)
+        expect(north[i - 1]).toBeLessThan(north[i])
+        expect(north[i + 1]).toBeLessThan(north[i])
+        expect(i).toBeGreaterThan(1)
+        expect(i).toBeLessThan(plan.points.length - 2)
+    })
+})
 
 const stroke: Stroke = [
     [15.4395, 47.0707],

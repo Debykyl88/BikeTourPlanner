@@ -85,10 +85,13 @@ export function findClimbs({ step, elevation: e }: Profile): Climb[] {
         // skip a flat run-up: the climb starts where the next 300 m rise by at least 1.5 %
         let from = low
         while (from < high - ahead && (e[from + ahead] - e[from]) / (ahead * step) < 0.015) from++
-        const gain = e[high] - e[from]
-        const length = (high - from) * step
+        // and it ends where the last 300 m still do
+        let to = high
+        while (to > from + ahead && (e[to] - e[to - ahead]) / (ahead * step) < 0.015) to--
+        const gain = e[to] - e[from]
+        const length = (to - from) * step
         const grade = (gain / length) * 100
-        if (gain >= 50 && grade >= 3) climbs.push({ from, to: high, gain, length, grade })
+        if (gain >= 50 && grade >= 3) climbs.push({ from, to, gain, length, grade })
     }
     for (let i = 1; i < e.length; i++) {
         if (e[i] > e[high]) high = i

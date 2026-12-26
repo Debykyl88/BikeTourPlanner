@@ -35,6 +35,11 @@ describe('GPX', () => {
         expect(t.route.coords[1][2]).toBe(400)
     })
     it('rejects broken files', () => {
+        const points = ['', '', '<ele>400</ele>', '', '<ele>420</ele>']
+        const gaps = points.map((e, i) => `<trkpt lat="47.${i}" lon="15">${e}</trkpt>`).join('')
+        const { route } = fromGpx(`<gpx><trk><trkseg>${gaps}</trkseg></trk></gpx>`, 'x')
+        expect(route.coords.map(c => c[2])).toEqual([400, 400, 400, 400, 420])
+        expect(route.ascend).toBe(20)
         expect(() => fromGpx('<gpx>', 'x')).toThrow(/GPX/)
         expect(() => fromGpx('<gpx/>', 'x')).toThrow(/keine Strecke/)
     })

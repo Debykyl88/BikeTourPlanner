@@ -47,13 +47,16 @@ export function fromGpx(xml: string, fallbackName: string): ImportedTrack {
     if (doc.getElementsByTagName('parsererror').length) throw new Error('Das ist keine gültige GPX-Datei.')
     let points = Array.from(doc.getElementsByTagName('trkpt'))
     if (!points.length) points = Array.from(doc.getElementsByTagName('rtept'))
+    const elevationOf = (p: Element) => parseFinite(p.getElementsByTagName('ele')[0]?.textContent)
+    // recordings often start before the first elevation is known
+    let known = points.map(elevationOf).find(Number.isFinite) ?? 0
     const coords: Point3[] = []
     for (const p of points) {
         const lon = parseFinite(p.getAttribute('lon'))
         const lat = parseFinite(p.getAttribute('lat'))
-        const ele = parseFinite(p.getElementsByTagName('ele')[0]?.textContent)
-        if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90)
-            coords.push([lon, lat, Number.isFinite(ele) ? ele : (coords[coords.length - 1]?.[2] ?? 0)])
+        const ele = elevationOf(p)
+        if (Number.isFinite(ele)) known = ele
+        if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) coords.push([lon, lat, known])
     }
     if (coords.length < 2) throw new Error('In der GPX-Datei steht keine Strecke.')
     let distance = 0
