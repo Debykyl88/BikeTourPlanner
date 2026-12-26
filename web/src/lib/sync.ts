@@ -1,3 +1,4 @@
+import { withTimeout } from './routing'
 import { isTour, type Tour } from './store'
 
 export interface SyncRider {
@@ -12,6 +13,9 @@ export interface SyncPayload {
     deleted: Record<string, string>
     rider?: SyncRider
 }
+
+/** `need`: tours the server lacks or has in another version */
+type SyncAnswer = SyncPayload & { need?: string[] }
 
 export type SyncResult =
     | { status: 'ok'; payload: SyncPayload; user?: string }
@@ -60,6 +64,20 @@ export function parseSyncPayload(raw: unknown): SyncPayload | null {
     }
 }
 
+/** Tells versions of a tour apart (cyrb53); there is no crypto.subtle over plain HTTP. Same code in nas/sync.mjs. */
+export const hashText = (text: string) => {
+    let a = 0xdeadbeef
+    let b = 0x41c6ce57
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i)
+        a = Math.imul(a ^ c, 2654435761)
+        b = Math.imul(b ^ c, 1597334677)
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+    return (b >>> 0).toString(36) + (a >>> 0).toString(36)
+}
+
 const tourTimestamp = (t: Tour) => t.updatedAt ?? t.createdAt
 
 /** For each day the side that changed it last decides; without a recorded change a ride on either side counts. */
@@ -74,10 +92,10 @@ function mergeRides(a: Tour, b: Tour): Pick<Tour, 'rides' | 'rideChanges'> {
     return { rides, ...(Object.keys(rideChanges).length ? { rideChanges } : {}) }
 }
 
-/** The newer version wins, rides and place names come from both. */
-function mergeTour(l: Tour, r: Tour): Tour {
-    const winner = tourTimestamp(r) > tourTimestamp(l) ? r : l
-    const loser = winner === r ? l : r
+/** The newer version wins, or the first one when both are equally old; rides and place names come from both. */
+function mergeTour(first: Tour, second: Tour): Tour {
+    const winner = tourTimestamp(second) > tourTimestamp(first) ? second : first
+    const loser = winner === second ? first : second
     const placeNames =
         loser.route.placeNames || winner.route.placeNames
             ? { ...(loser.route.placeNames ?? {}), ...(winner.route.placeNames ?? {}) }
@@ -139,7 +157,8 @@ export function mergeSync(local: SyncPayload, remote: SyncPayload, nowMs = Date.
             if (delAt >= cutoff) deleted[id] = delAt
             continue
         }
-        if (l && r) tours.push(mergeTour(l, r))
+        if (l && r)
+            tours.push(mergeTour(r, l)) // like the server, so that both end up with the same
         else {
             const only = l ?? r
             if (only) tours.push(only)
@@ -158,13 +177,51 @@ export function mergeSync(local: SyncPayload, remote: SyncPayload, nowMs = Date.
     }
 }
 
-/** `owner` is the account the local tours belong to; the server refuses them when somebody else is signed in. */
+/** One request stays well below the 20 MB that nginx and the server accept. */
+const MAX_UPLOAD_CHARS = 5_000_000
+
+/**
+ * Sends hashes first and then only the tours the server lacks; returns the merged state of both sides.
+ * `owner` is the account the local tours belong to; the server refuses them when somebody else is signed in.
+ */
 export async function syncWithServer(
     local: SyncPayload,
     token = '',
     owner = '',
     signal?: AbortSignal,
 ): Promise<SyncResult> {
+    let mine = local
+    let upload: Tour[] = []
+    const sent = new Set<string>()
+    for (;;) {
+        const known = Object.fromEntries(mine.tours.map(t => [t.id, hashText(JSON.stringify(t))]))
+        const result = await post({ ...mine, tours: upload, known }, token, owner, signal)
+        if (result.status !== 'ok') return result
+        const { need, ...theirs } = result.payload
+        const stored = new Map(theirs.tours.map(t => [t.id, JSON.stringify(t)]))
+        mine = mergeSync(mine, theirs)
+        upload = []
+        let size = 0
+        for (const t of mine.tours) {
+            // a server from before the hashes names nothing, but answers with everything it has
+            if (sent.has(t.id) || (need && !need.includes(t.id))) continue
+            const text = JSON.stringify(t)
+            if (text === stored.get(t.id)) continue
+            size += text.length
+            if (upload.length && size > MAX_UPLOAD_CHARS) break
+            upload.push(t)
+            sent.add(t.id)
+        }
+        if (!upload.length) return { ...result, payload: mine }
+    }
+}
+
+async function post(
+    body: SyncPayload & { known: Record<string, string> },
+    token: string,
+    owner: string,
+    signal?: AbortSignal,
+): Promise<Exclude<SyncResult, { status: 'ok' }> | { status: 'ok'; payload: SyncAnswer; user?: string }> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (token.trim()) headers.Authorization = `Bearer ${token.trim()}`
     if (owner) headers['X-Sync-Expect'] = owner
@@ -174,8 +231,8 @@ export async function syncWithServer(
             method: 'POST',
             headers,
             redirect: 'manual',
-            signal: signal ?? AbortSignal.timeout(60_000),
-            body: JSON.stringify(local),
+            signal: withTimeout(60_000, signal),
+            body: JSON.stringify(body),
         })
     } catch (e) {
         if (signal?.aborted) throw e
@@ -197,5 +254,6 @@ export async function syncWithServer(
     const json = await response.json().catch(() => null)
     const payload = parseSyncPayload(json)
     if (!payload) return { status: 'error', message: 'Ungültige Antwort vom Sync-Server.', offline: false }
-    return { status: 'ok', payload, user }
+    const need: unknown = json.need
+    return { status: 'ok', payload: Array.isArray(need) ? { ...payload, need } : payload, user }
 }
