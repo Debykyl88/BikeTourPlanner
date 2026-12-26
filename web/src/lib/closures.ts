@@ -137,7 +137,12 @@ export function boxesAlong(points: Point2[], padDeg = 0.01): Box[] {
             Math.max(d, p[1]),
         ]
         const next = box && add(box)
-        if (next && metres([next[0], next[1]], [next[2], next[1]]) * (next[3] - next[1]) * 111_320 <= MAX_BOX_M2)
+        // the NAS accepts at most 4° in either direction
+        if (
+            next &&
+            Math.max(next[2] - next[0], next[3] - next[1]) < 3.8 &&
+            metres([next[0], next[1]], [next[2], next[1]]) * (next[3] - next[1]) * 111_320 <= MAX_BOX_M2
+        )
             box = next
         else {
             if (box) boxes.push(box)
