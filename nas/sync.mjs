@@ -104,6 +104,27 @@ export function validatePayload(raw) {
     }
 }
 
+/** Tells versions of a tour apart (cyrb53); the browser has no crypto.subtle over plain HTTP. Same code in web/src/lib/sync.ts. */
+const hashText = (text) => {
+    let a = 0xdeadbeef
+    let b = 0x41c6ce57
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i)
+        a = Math.imul(a ^ c, 2654435761)
+        b = Math.imul(b ^ c, 1597334677)
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+    return (b >>> 0).toString(36) + (a >>> 0).toString(36)
+}
+
+/** @type {WeakMap<object, string>} */
+const hashes = new WeakMap()
+const hashOf = tour => {
+    if (!hashes.has(tour)) hashes.set(tour, hashText(JSON.stringify(tour)))
+    return hashes.get(tour)
+}
+
 const tourTimestamp = t => t.updatedAt ?? t.createdAt
 
 /** For each day the side that changed it last decides; without a recorded change a ride on either side counts. */
@@ -156,10 +177,8 @@ export function mergePayloads(server, client, nowMs = Date.now()) {
                 for (const [k, v] of Object.entries(loser.route.placeNames ?? {})) if (isSafeKey(k)) placeNames[k] = v
                 for (const [k, v] of Object.entries(winner.route.placeNames ?? {})) if (isSafeKey(k)) placeNames[k] = v
             }
-            const updatedAt = winner.updatedAt ?? (merged.rides.length > winner.rides.length ? new Date(nowMs).toISOString() : winner.createdAt)
             tours.push({
                 ...winner,
-                updatedAt,
                 ...merged,
                 route: placeNames ? { ...winner.route, placeNames } : winner.route,
             })
@@ -481,7 +500,9 @@ export function createSyncServer({
                         return respond(res, 400, JSON.stringify({ error: 'Invalid JSON' }))
                     }
                     const parsed = validatePayload(rawJson)
-                    if (!parsed) return respond(res, 400, JSON.stringify({ error: 'Invalid sync payload' }))
+                    // hashes of the tours the browser has; it gets only what differs and is told what to send
+                    const known = isRecord(rawJson?.known) ? cleanStringRecord(rawJson.known, v => typeof v === 'string', MAX_TOURS) : undefined
+                    if (!parsed || known === null) return respond(res, 400, JSON.stringify({ error: 'Invalid sync payload' }))
                     const file = userStoreFile(dataDir, user.email, primaryUser)
                     const userHeader = user.email ? { 'X-Sync-User': user.email } : {}
                     // the browser says whose tours it sends; after a change of account they must not end up here
@@ -497,7 +518,14 @@ export function createSyncServer({
                         if (!validatePayload(merged)) throw Object.assign(new Error('Store too large'), { status: 413 })
                         const after = JSON.stringify(merged)
                         const saved = after !== before ? await persist(file, merged) : { body: after, etag: loaded.etag }
-                        respond(res, 200, saved.body, { ETag: saved.etag, ...userHeader })
+                        if (!known) return respond(res, 200, saved.body, { ETag: saved.etag, ...userHeader })
+                        const stored = new Map(merged.tours.map(t => [t.id, hashOf(t)]))
+                        const answer = {
+                            ...merged,
+                            tours: merged.tours.filter(t => known[t.id] !== stored.get(t.id)),
+                            need: Object.keys(known).filter(id => known[id] !== stored.get(id)),
+                        }
+                        respond(res, 200, JSON.stringify(answer), userHeader)
                     })
                 } catch (e) {
                     const status = e?.status === 413 ? 413 : 500

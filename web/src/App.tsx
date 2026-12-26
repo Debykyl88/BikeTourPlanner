@@ -121,6 +121,8 @@ export default function App() {
     const [syncStatus, setSyncStatus] = useState<SyncStatusState>({ mode: 'unknown', message: '', lastSync: null })
     const syncTimer = useRef(0)
     const syncing = useRef(false)
+    /** something changed while a sync was running */
+    const syncAgain = useRef(false)
     const { needRefresh, updateServiceWorker } = useRegisterSW()
 
     const dismissToast = useCallback((id: number) => {
@@ -167,7 +169,10 @@ export default function App() {
 
     const runSync = useCallback(
         async (overrideToken?: string): Promise<void> => {
-            if (syncing.current) return
+            if (syncing.current) {
+                syncAgain.current = true
+                return
+            }
             if (!navigator.onLine) {
                 setSyncStatus(s =>
                     s.mode === 'unknown' || s.mode === 'unavailable'
@@ -177,7 +182,7 @@ export default function App() {
                 return
             }
             syncing.current = true
-            let again = false
+            syncAgain.current = false
             setSyncStatus(s => (s.mode === 'unavailable' ? s : { ...s, mode: 'syncing' }))
             try {
                 const owner = loadSyncUser()
@@ -203,7 +208,7 @@ export default function App() {
                     // FTP and weight in the settings are those of the previous account
                     saveRiderUpdatedAt('')
                     setTours(await loadTours())
-                    again = loadSyncUser() !== owner
+                    syncAgain.current ||= loadSyncUser() !== owner
                     return
                 }
                 if (res.status === 'unavailable') {
@@ -242,9 +247,12 @@ export default function App() {
                     saveRiderUpdatedAt(rider.updatedAt)
                 }
                 setSyncStatus({ mode: 'ok', message: '', lastSync: timeNow(), user: res.user })
+            } catch {
+                const message = 'Der Speicher des Browsers ist voll oder gesperrt.'
+                setSyncStatus(s => ({ ...s, mode: 'error', message }))
             } finally {
                 syncing.current = false
-                if (again) runSync(overrideToken)
+                if (syncAgain.current) runSync(overrideToken)
             }
         },
         [notify],
@@ -469,7 +477,8 @@ export default function App() {
                     notify('Tour im Planer umgekehrt — Strecke wird neu berechnet.')
                 }}
                 onPlaceNames={placeNames => {
-                    edit(tour.id, t => ({ ...t, route: { ...t.route, placeNames } }))
+                    // not an edit: a tour that was only looked at must not win over a real change elsewhere
+                    change(all => all.map(t => (t.id === tour.id ? { ...t, route: { ...t.route, placeNames } } : t)))
                 }}
                 notify={notify}
             />
