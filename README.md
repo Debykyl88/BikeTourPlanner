@@ -184,11 +184,11 @@ BikeTourPlanner has **no built-in login** — it is designed for `localhost`, a 
 | `AUTO_DOWNLOAD_TILES` | `true` | Automatically download missing `.rd5` tiles on demand when routing in a new region on NAS (validated against HTML/corrupt responses & capped at 450 MB). |
 | `MIN_FREE_DISK_MB` | `500` | Minimum free disk space required on the `tiles` volume before auto-downloading a new `.rd5` tile. |
 | `MAX_SECONDS` | `20` | Per-route BRouter time limit in seconds on the NAS (`routing/serve.ps1` uses `8 s` locally). |
-| `SYNC_TOKEN` | *(empty)* | Optional bearer token for `nas/sync.mjs` (`/api/tours/*`, `/api/closures`) if not behind Cloudflare Access. |
+| `SYNC_TOKEN` | *(empty)* | Optional bearer token for `nas/sync.mjs` (`/api/tours/*`, `/api/closures`, `/api/osm-closures`) if not behind Cloudflare Access. |
 | `PRIMARY_USER` | *(empty)* | Optional email to link one Cloudflare Access user to the LAN `tours.json` file; all other CF Access users are automatically isolated in `users/<hash>.json`. |
 | `CF_ACCESS_TEAM_DOMAIN` | *(empty)* | Recommended behind Cloudflare Access: team domain (e.g. `myteam.cloudflareaccess.com`) for cryptographic RS256 JWKS verification of `Cf-Access-Jwt-Assertion`. The sync server refuses to start when only one of the two is set. |
 | `CF_ACCESS_AUD` | *(empty)* | Recommended together with `CF_ACCESS_TEAM_DOMAIN`: Cloudflare Access Application Audience (`AUD`) tag. |
-| `TRUST_CF_HEADERS` | `true` | Set to `false` if port `8788` is reachable without Cloudflare Access and raw `Cf-Access-Authenticated-User-Email` headers should be ignored when JWT verification is unset. |
+| `TRUST_CF_HEADERS` | *(empty)* | Only matters without the two settings above. Empty: requests with a `Cf-Access-Authenticated-User-Email` header are refused, because anybody who reaches port `8788` can forge it. `false`: the header is ignored and all users share one store. `true`: the header is believed. |
 | `TOMTOM_API_KEY` | *(empty)* | Optional free TomTom key (2,500 req/day, same as Ortinga Drive) for live European pass & road closures (`GET /api/closures`, 10-min cache). |
 | `BIKETOUR_PORT` | `8788` | Host HTTP port exposed by `biketourplanner-brouter-web` (nginx). |
 | `BROUTER_HEAP` | `2g` | Local `routing/serve.ps1` JVM heap size (`-Xmx`). |

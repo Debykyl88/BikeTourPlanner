@@ -106,6 +106,10 @@ function form(req: RouteRequest, points: Point2[]): string {
     return body.toString().replaceAll('%3A', ':')
 }
 
+/** The caller's signal does not replace the timeout, both apply. */
+export const withTimeout = (ms: number, signal?: AbortSignal) =>
+    signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
+
 function linkTimeout(
     signal: AbortSignal | undefined,
     ms: number,

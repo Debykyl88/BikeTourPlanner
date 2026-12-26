@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -158,7 +158,7 @@ describe('nas/sync.mjs HTTP sidecar', () => {
     }
 
     it('refuses the tours of another account and stores nothing', async () => {
-        const { url, close } = await listen({})
+        const { url, close } = await listen({ trustCfHeaders: true })
         const realFetch = fetch
         const as = (email: string) =>
             vi.stubGlobal('fetch', (path: string, init: RequestInit) =>
@@ -203,6 +203,35 @@ describe('nas/sync.mjs HTTP sidecar', () => {
             expect(merged.tours.map(t => t.id).sort()).toEqual(['nas', 'phone'])
         } finally {
             log.mockRestore()
+            close()
+        }
+    })
+
+    it('refuses an e-mail header that nobody verified', async () => {
+        const { url, close } = await listen({ trustCfHeaders: undefined })
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const headers = { 'Cf-Access-Authenticated-User-Email': 'victim@example.com' }
+            expect((await fetch(url, { headers })).status).toBe(500)
+            expect((await fetch(url)).status).toBe(200)
+        } finally {
+            log.mockRestore()
+            close()
+        }
+    })
+
+    it('survives a malformed URL', async () => {
+        const { url, close } = await listen({})
+        try {
+            const answer = await new Promise<string>((resolve, reject) => {
+                const socket = connect(Number(new URL(url).port), '127.0.0.1', () =>
+                    socket.write('GET //[/../api/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'),
+                )
+                socket.on('data', d => resolve(String(d))).on('error', reject)
+            })
+            expect(answer).toMatch(/^HTTP\/1\.1 400/)
+            expect((await fetch(url)).status).toBe(200)
+        } finally {
             close()
         }
     })
@@ -297,7 +326,7 @@ describe('nas/sync.mjs HTTP sidecar', () => {
 
     it('isolates multiple Cloudflare Access users into separate tour stores', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'biketour-multiuser-'))
-        const server = createSyncServer({ dataDir: dir, primaryUser: 'stefan@example.com' })
+        const server = createSyncServer({ dataDir: dir, primaryUser: 'stefan@example.com', trustCfHeaders: true })
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
         const { port } = server.address() as AddressInfo
         const base = `http://127.0.0.1:${port}`

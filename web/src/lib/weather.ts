@@ -1,5 +1,5 @@
 import type { Profile, WindConditions } from './profile'
-import type { Point2 } from './routing'
+import { withTimeout, type Point2 } from './routing'
 
 export interface LiveWeather extends WindConditions {
     /** km/h for display */
@@ -158,7 +158,7 @@ export function formatHalfWind(headwindMs: number): string {
 /** Keyless Open-Meteo current wind, gusts, precipitation, weather code & temperature. */
 export async function fetchWind(point: Point2, signal?: AbortSignal): Promise<LiveWeather> {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${point[1].toFixed(4)}&longitude=${point[0].toFixed(4)}&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,weather_code&wind_speed_unit=kmh`
-    const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(6000) })
+    const res = await fetch(url, { signal: withTimeout(6000, signal) })
     if (!res.ok) throw new Error('Wetterdaten sind gerade nicht erreichbar.')
     const json = (await res.json()) as {
         current?: {
