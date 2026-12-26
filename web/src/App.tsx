@@ -477,7 +477,8 @@ export default function App() {
                     notify('Tour im Planer umgekehrt — Strecke wird neu berechnet.')
                 }}
                 onPlaceNames={placeNames => {
-                    edit(tour.id, t => ({ ...t, route: { ...t.route, placeNames } }))
+                    // not an edit: a tour that was only looked at must not win over a real change elsewhere
+                    change(all => all.map(t => (t.id === tour.id ? { ...t, route: { ...t.route, placeNames } } : t)))
                 }}
                 notify={notify}
             />

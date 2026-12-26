@@ -207,87 +207,96 @@ describe('nas/sync.mjs HTTP sidecar', () => {
         }
     })
 
-    it('transfers only what the other side lacks, in portions', async () => {
+    /** Syncs against a real server and records what goes over the wire. */
+    const recorded = async () => {
         const { url, close } = await listen({})
         const real = globalThis.fetch
-        const sent: { tours: Tour[] }[] = []
-        const answers: { tours: Tour[] }[] = []
+        const sent: string[][] = []
+        const received: string[][] = []
+        const ids = (p: { tours: Tour[] }) => p.tours.map(t => t.id)
         vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
-            sent.push(JSON.parse(String(init.body)))
-            const res = await real(url.replace(/\/api\/.*/, '') + '/api/tours/sync', init)
-            answers.push(await res.clone().json())
+            sent.push(ids(JSON.parse(String(init.body))))
+            const res = await real(`${url}/sync`, init)
+            received.push(ids(await res.clone().json()))
             return res
         })
-        const sync = async (state: SyncPayload) => {
-            sent.length = answers.length = 0
-            const result = await syncWithServer(state)
+        const sync = async (tours: Tour[], deleted = {}) => {
+            sent.length = received.length = 0
+            const result = await syncWithServer({ version: 1, tours, deleted })
             if (result.status !== 'ok') throw new Error(result.status)
-            return result.payload
+            return result.payload.tours
         }
-        const ids = (list: { tours: Tour[] }[]) => list.map(p => p.tours.map(t => t.id))
-        const state = (tours: Tour[], deleted = {}): SyncPayload => ({ version: 1, tours, deleted })
+        return { sync, sent, received, close }
+    }
+
+    it('uploads many large tours in portions', async () => {
+        const { sync, sent, received, close } = await recorded()
+        const coords = Array.from({ length: 60_000 }, (_, i): [number, number, number] => [
+            15 + i / 1e6,
+            47,
+            400.123456789012,
+        ])
+        await sync(['a', 'b', 'c'].map(id => tour({ id, route: route({ coords }) })))
+        expect(sent).toEqual([[], ['a', 'b'], ['c']])
+        expect(received).toEqual([[], [], []])
+        close()
+    }, 20_000)
+
+    it('transfers only what the other side lacks', async () => {
+        const { sync, sent, received, close } = await recorded()
         const at = (day: number) => `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`
-        try {
-            const coords = Array.from({ length: 60_000 }, (_, i): [number, number, number] => [
-                15 + i / 1e6,
-                47,
-                400.123456789012,
-            ])
-            const big = ['a', 'b', 'c'].map((id, i) =>
-                tour({ id, createdAt: at(20 - i), rides: ['2026-06-01'], route: { ...tour({}).route, coords } }),
-            )
-            const phone = await sync(state(big))
-            expect(ids(sent)).toEqual([[], ['a', 'b'], ['c']])
-            expect(ids(answers)).toEqual([[], [], []])
+        const patch = (tours: Tour[], id: string, change: (t: Tour) => Tour) =>
+            tours.map(t => (t.id === id ? change(t) : t))
+        const quiet = () => expect([sent, received]).toEqual([[[]], [[]]])
 
-            await sync(phone)
-            expect(ids(sent)).toEqual([[]])
-            expect(ids(answers)).toEqual([[]])
+        const phone = await sync(
+            ['a', 'b', 'c'].map((id, i) => tour({ id, createdAt: at(20 - i), rides: ['2026-06-01'] })),
+        )
+        await sync(phone)
+        quiet()
 
-            // a second device gets everything, adds a ride, and only that tour travels
-            let laptop = await sync(state([]))
-            expect(ids(answers)).toEqual([['a', 'b', 'c']])
-            laptop = {
-                ...laptop,
-                tours: laptop.tours.map(t =>
-                    t.id === 'b'
-                        ? { ...t, rides: ['2026-06-02', ...t.rides], rideChanges: { '2026-06-02': at(21) } }
-                        : t,
-                ),
-            }
-            laptop = await sync(laptop)
-            expect(ids(sent)).toEqual([[], ['b']])
-            const phone2 = await sync(phone)
-            expect(ids(sent)).toEqual([[]])
-            expect(phone2.tours.find(t => t.id === 'b')!.rides).toEqual(['2026-06-01', '2026-06-02'])
-            await sync(laptop)
-            expect([ids(sent), ids(answers)]).toEqual([[[]], [[]]])
+        // a second device gets everything, adds a ride, and only that tour travels
+        const all = await sync([])
+        expect(received).toEqual([['a', 'b', 'c']])
+        const laptop = await sync(
+            patch(all, 'b', t => editTour(t, { ...t, rides: ['2026-06-02', ...t.rides] }, at(21))),
+        )
+        expect(sent).toEqual([[], ['b']])
+        const phone2 = await sync(phone)
+        expect(sent).toEqual([[]])
+        expect(phone2.find(t => t.id === 'b')!.rides).toEqual(['2026-06-01', '2026-06-02'])
+        await sync(laptop)
+        quiet()
 
-            // both change the same tour without knowing of each other
-            const rename = (s: SyncPayload, name: string, day: number) => ({
-                ...s,
-                tours: s.tours.map(t =>
-                    t.id === 'a'
-                        ? { ...t, name, updatedAt: at(day), route: { ...t.route, placeNames: { [name]: name } } }
-                        : t,
-                ),
-            })
-            await sync(rename(phone2, 'old', 22))
-            const both = await sync(rename(laptop, 'new', 23))
-            const back = await sync(rename(phone2, 'old', 22))
-            expect(both.tours).toEqual(back.tours)
-            expect(both.tours[0]).toMatchObject({ name: 'new', route: { placeNames: { old: 'old', new: 'new' } } })
-            await sync(back)
-            expect([ids(sent), ids(answers)]).toEqual([[[]], [[]]])
+        // both change the same tour without knowing of each other
+        const rename = (tours: Tour[], name: string, day: number) =>
+            patch(tours, 'a', t => ({
+                ...t,
+                name,
+                updatedAt: at(day),
+                route: { ...t.route, placeNames: { [name]: name } },
+            }))
+        await sync(rename(phone2, 'old', 22))
+        const both = await sync(rename(laptop, 'new', 23))
+        const back = await sync(rename(phone2, 'old', 22))
+        expect(both).toEqual(back)
+        expect(both[0]).toMatchObject({ name: 'new', route: { placeNames: { old: 'old', new: 'new' } } })
+        await sync(back)
+        quiet()
 
-            // a deletion reaches the other device, which does not send the tour again
-            await sync(state(both.tours.slice(1), { a: at(24) }))
-            expect((await sync(back)).tours.map(t => t.id)).toEqual(['b', 'c'])
-            expect(ids(sent)).toEqual([[]])
-        } finally {
-            vi.unstubAllGlobals()
-            close()
-        }
+        // place names found while looking at a tour travel without making it newer than a real change
+        const looked = patch(back, 'c', t => ({ ...t, route: { ...t.route, placeNames: { k: 'Pass' } } }))
+        const renamed = patch(back, 'c', t => ({ ...t, name: 'Mine', updatedAt: at(23) }))
+        await sync(renamed)
+        const seen = await sync(looked)
+        expect(seen[2]).toMatchObject({ name: 'Mine', route: { placeNames: { k: 'Pass' } } })
+        expect(await sync(renamed)).toEqual(seen)
+
+        // a deletion reaches the other device, which does not send the tour again
+        await sync(seen.slice(1), { a: at(24) })
+        expect((await sync(back)).map(t => t.id)).toEqual(['b', 'c'])
+        expect(sent).toEqual([[]])
+        close()
     })
 
     it('works with a server and with an app from before the hashes', async () => {
@@ -296,7 +305,7 @@ describe('nas/sync.mjs HTTP sidecar', () => {
         const answers: Tour[][] = []
         vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
             const { known: _known, ...old } = JSON.parse(String(init.body))
-            const res = await real(url.replace(/\/api\/.*/, '') + '/api/tours/sync', {
+            const res = await real(`${url}/sync`, {
                 ...init,
                 body: JSON.stringify(old),
             })
