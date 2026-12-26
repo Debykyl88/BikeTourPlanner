@@ -148,6 +148,7 @@ describe.runIf(import.meta.env.MODE === 'live')('live routing', () => {
             expect(bike).toBeGreaterThan(plain)
             expect(only).toBeGreaterThan(plain)
         },
-        60_000,
+        // five searches in a row take almost a minute on a GitHub runner
+        180_000,
     )
 })
