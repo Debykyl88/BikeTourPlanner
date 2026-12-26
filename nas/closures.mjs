@@ -2,6 +2,8 @@ const CACHE_TTL_MS = 10 * 60 * 1000
 const MAX_SPAN_DEG = 4
 /** tags in OpenStreetMap change slowly, and its servers are run by volunteers */
 const OSM_CACHE_TTL_MS = 6 * 60 * 60 * 1000
+/** after a failure nobody asks again for this long */
+const OSM_PAUSE_MS = 5 * 60 * 1000
 const MAX_BOXES = 12
 /** Overpass refuses clients that do not say who they are */
 const USER_AGENT = 'BikeTourPlanner (+https://github.com/punkueberfall/BikeTourPlanner)'
@@ -73,6 +75,12 @@ export function normalizeTomTomIncidents(raw) {
 export function createOsmClosures({ fetchImpl = globalThis.fetch } = {}) {
     /** @type {Map<string, { at: number; elements: unknown[] }>} */
     const cache = new Map()
+    let failedAt = -Infinity
+    const failed = error => {
+        failedAt = Date.now()
+        console.error(`[closures] Overpass: ${error}`)
+        return { status: 502, body: { error } }
+    }
 
     return async rawBoxes => {
         const boxes = String(rawBoxes ?? '').split(';').map(parseBbox)
@@ -81,6 +89,7 @@ export function createOsmClosures({ fetchImpl = globalThis.fetch } = {}) {
         const key = areas.join('')
         const hit = cache.get(key)
         if (hit && Date.now() - hit.at < OSM_CACHE_TTL_MS) return { status: 200, body: { elements: hit.elements } }
+        if (Date.now() - failedAt < OSM_PAUSE_MS) return { status: 502, body: { error: 'Upstream paused' } }
         const ways = areas.map(
             a =>
                 `way["access:conditional"]${a};way["bicycle:conditional"]${a};way["motor_vehicle:conditional"]["mountain_pass"="yes"]${a};way["highway"="construction"]${a};`,
@@ -92,15 +101,15 @@ export function createOsmClosures({ fetchImpl = globalThis.fetch } = {}) {
                 body: new URLSearchParams({ data: `[out:json][timeout:8];(${ways.join('')});out tags geom;` }).toString(),
                 signal: AbortSignal.timeout(12_000),
             })
-            if (!res.ok) return { status: 502, body: { error: `Upstream ${res.status}` } }
+            if (!res.ok) return failed(`Upstream ${res.status}`)
             const json = await res.json()
             // its own timeout comes with status 200 and whatever it found until then
-            if (json.remark || !Array.isArray(json.elements)) return { status: 502, body: { error: 'Upstream incomplete' } }
+            if (json.remark || !Array.isArray(json.elements)) return failed('Upstream incomplete')
             cache.set(key, { at: Date.now(), elements: json.elements })
             if (cache.size > 40) cache.delete(cache.keys().next().value)
             return { status: 200, body: { elements: json.elements } }
-        } catch {
-            return { status: 502, body: { error: 'Upstream unavailable' } }
+        } catch (e) {
+            return failed(`Upstream unavailable (${e?.cause?.code ?? e?.name})`)
         }
     }
 }
