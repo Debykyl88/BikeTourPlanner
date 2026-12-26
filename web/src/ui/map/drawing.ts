@@ -153,6 +153,8 @@ export function attachDrawing(
     }
 
     const down = (e: PointerEvent) => {
+        // buttons of a searched place sit in the same container
+        if (e.target !== m.getCanvas()) return
         setRouteHover(null)
         if (e.button === 2) {
             e.preventDefault()

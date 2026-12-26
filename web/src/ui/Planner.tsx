@@ -135,10 +135,16 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
         return () => window.clearTimeout(id)
     }, [state.routing])
 
-    const forget = () => {
+    const stopSearch = () => {
         search.current?.abort()
         setSearching(false)
         setProgress(null)
+    }
+    // a result must not replace what was drawn or opened in the meantime
+    useEffect(stopSearch, [tab, state.strokes])
+
+    const forget = () => {
+        stopSearch()
         setFound(null)
         setSelected(null)
         setSearchError('')
@@ -185,6 +191,7 @@ export default function Planner({ planner, settings, dark, isSaved, onSave, noti
         }
         try {
             const result = await suggest(wanted, controller.signal, (done, total) => setProgress([done, total]))
+            if (controller.signal.aborted) return
             setFound({ list: result, search: wanted })
             if (result.length) choose(result, 0)
         } catch (e) {

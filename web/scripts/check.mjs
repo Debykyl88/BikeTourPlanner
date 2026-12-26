@@ -155,6 +155,17 @@ try {
     await page.mouse.up()
     assert.equal(await text('.range output'), '40 bis 70 km')
     await click('Strecken suchen')
+    await click('Selbst zeichnen')
+    await click('Leeren')
+    await page.mouse.click(...at(0.4, 0.5))
+    await page.mouse.click(...at(0.6, 0.6))
+    const own = await strokes()
+    await click('Strecke finden')
+    assert.equal(await page.$('.progress, progress'), null)
+    await wait(4000)
+    assert.deepEqual(await strokes(), own)
+    ok('drawing stops a running search')
+    await click('Strecken suchen')
     await page.waitForSelector('.found button', { timeout: 20_000 })
     const lengths = await page.$$eval('.found span:not(.dim)', l => l.map(e => parseFloat(e.textContent.replace(',', '.'))).filter(Boolean))
     assert.ok(lengths.length && lengths.every(v => v >= 40 && v <= 70), lengths.join())
@@ -165,6 +176,51 @@ try {
     await page.mouse.click(...at(0.4, 0.5))
     await page.mouse.click(...at(0.6, 0.6))
     await ready()
+
+    // buttons of a searched place are not taps on the map
+    await page.setRequestInterception(true)
+    const photon = r =>
+        r.url().includes('photon')
+            ? r.respond({
+                  headers: { 'Access-Control-Allow-Origin': '*' },
+                  contentType: 'application/json',
+                  body: JSON.stringify({
+                      features: [
+                          { geometry: { coordinates: [15.4395, 47.0707] }, properties: { name: 'Testort', osm_id: 1 } },
+                      ],
+                  }),
+              })
+            : r.continue()
+    page.on('request', photon)
+    const count = (await strokes()).length
+    await page.type('input[placeholder^="Ort oder Pass"]', 'Testort')
+    await page.waitForFunction(() =>
+        [...document.querySelectorAll('button, [role=option]')].some(e => e.offsetParent && e.textContent.includes('Testort')),
+    )
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('.pin-place-add')
+    await wait(1200)
+    await page.click('.pin-place-add')
+    await wait(300)
+    assert.equal((await strokes()).length, count + 1)
+    page.off('request', photon)
+    await page.setRequestInterception(false)
+    await undo()
+    await ready()
+    ok('the button of a searched place adds one point')
+
+    // the map stays where it is while another page covers it
+    const go = async (hash, selector) => {
+        await page.evaluate(h => (location.hash = h), hash)
+        await page.waitForSelector(selector, { visible: true })
+        await wait(1200)
+    }
+    const pinBefore = await middle('.pin-start')
+    await go('#/touren', '.empty, .tour')
+    await go('#/', '.maplibregl-canvas')
+    const pinAfter = await middle('.pin-start')
+    assert.ok(Math.hypot(pinAfter[0] - pinBefore[0], pinAfter[1] - pinBefore[1]) < 2, `${pinBefore} -> ${pinAfter}`)
+    ok('the map does not move when coming back from another page')
 
     await page.click('.menu summary')
     await click('GPX')
@@ -180,6 +236,24 @@ try {
     await page.waitForSelector('.toast')
     await page.evaluate(() => (location.hash = '#/touren'))
     await page.waitForSelector('.tour')
+    await go('#/', '.maplibregl-canvas')
+    for (let i = 0; i < 3; i++) {
+        await page.click('.maplibregl-ctrl-zoom-out')
+        await wait(500)
+    }
+    const spread = async () => {
+        const [a, b] = [await middle('.pin-start'), await middle('.pin-finish')]
+        return Math.hypot(a[0] - b[0], a[1] - b[1])
+    }
+    const small = await spread()
+    await go('#/touren', '.tour')
+    await click('Karte')
+    await page.waitForSelector('.maplibregl-canvas', { visible: true })
+    await wait(2000)
+    const opened = await spread()
+    assert.ok(opened > 250 && opened > small * 3, `${small} -> ${opened}`)
+    ok(`an opened tour fills the map: ${Math.round(small)} -> ${Math.round(opened)} px between the pins`)
+    await go('#/touren', '.tour')
     // a recording with timestamps counts as a ride
     let minute = 0
     const ride = gpx.replace(/<\/ele>/g, () => `</ele><time>${new Date(Date.UTC(2026, 5, 1, 8, minute++ / 10)).toISOString()}</time>`)

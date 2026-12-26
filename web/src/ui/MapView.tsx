@@ -364,6 +364,9 @@ export default function MapView(props: Props) {
             latest.current.onCentre(center)
         })
         const observer = new ResizeObserver(([entry]) => {
+            // hidden behind another page
+            if (!entry.contentRect.height) return
+            if (fitPending.current) return fitRoute()
             const grown = entry.contentRect.height - m.getCanvas().clientHeight
             m.resize()
             // resizing keeps the centre; keep the top instead, so points stay under the finger when the profile opens
@@ -378,6 +381,25 @@ export default function MapView(props: Props) {
             map.current = null
         }
     }, [])
+
+    const fitPending = useRef(false)
+    const fitRoute = () => {
+        const m = map.current
+        const route = latest.current.route
+        // without a size there is nothing to fit into, the observer comes back to it
+        fitPending.current = !!m && !m.getContainer().clientHeight
+        if (!m || fitPending.current || !route?.length) return
+        const bounds = route.reduce((b, c) => b.extend([c[0], c[1]]), new LngLatBounds())
+        // the result just opened below and made the map smaller
+        m.resize()
+        // on phones the tools take two rows
+        const top = m.getContainer().clientWidth < 700 ? 132 : 84
+        m.fitBounds(bounds, {
+            padding: { top, right: 60, left: 40, bottom: 48 },
+            maxZoom: 15,
+            duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900,
+        })
+    }
 
     const firstStyle = useRef(true)
     useEffect(() => {
@@ -410,19 +432,7 @@ export default function MapView(props: Props) {
     }, [drawing])
 
     useEffect(() => {
-        const m = map.current
-        const route = latest.current.route
-        if (!m || !props.fit || !route?.length) return
-        const bounds = route.reduce((b, c) => b.extend([c[0], c[1]]), new LngLatBounds())
-        // the result just opened below and made the map smaller
-        m.resize()
-        // on phones the tools take two rows
-        const top = m.getContainer().clientWidth < 700 ? 132 : 84
-        m.fitBounds(bounds, {
-            padding: { top, right: 60, left: 40, bottom: 48 },
-            maxZoom: 15,
-            duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900,
-        })
+        if (props.fit) fitRoute()
     }, [props.fit])
 
     useEffect(() => {
