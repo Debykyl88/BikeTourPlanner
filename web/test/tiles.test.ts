@@ -1,13 +1,19 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { statfs } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error plain ESM server module in nas/
 import { createSyncServer } from '../../nas/sync.mjs'
 // @ts-expect-error plain ESM module in nas/
 import { createTileManager, isValidTile, tileFromError } from '../../nas/tiles.mjs'
+
+vi.mock('node:fs/promises', async importOriginal => {
+    const fs = await importOriginal<typeof import('node:fs/promises')>()
+    return { ...fs, statfs: vi.fn(fs.statfs) }
+})
 
 const listen = (server: ReturnType<typeof createServer>) =>
     new Promise<number>(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
@@ -20,6 +26,45 @@ describe('on-demand BRouter .rd5 tile pipeline', () => {
         expect(isValidTile('E15_N45.rd5')).toBe(false)
         expect(tileFromError('datafile E15_N40.rd5 not found\n')).toBe('E15_N40')
         expect(tileFromError('datafile ../secret.rd5 not found')).toBeNull()
+    })
+
+    it('retries the same tile after disk space becomes available', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'biketour-tiles-space-'))
+        try {
+            const fetchImpl = vi.fn(async () => new Response(new Uint8Array(2048)))
+            const mgr = createTileManager({ segmentsDir: root, enabled: true, minFreeMb: 1, fetchImpl })
+            const stats = await statfs(root)
+            vi.mocked(statfs).mockResolvedValueOnce({ ...stats, bavail: 0 })
+            expect(await mgr.ensureTile('E15_N45')).toBe('disk-full')
+            expect((await mgr.listTiles()).downloading).toEqual([])
+            expect(fetchImpl).not.toHaveBeenCalled()
+
+            vi.mocked(statfs).mockResolvedValueOnce({ ...stats, bavail: 1024, bsize: 4096 })
+            expect(await mgr.ensureTile('E15_N45')).toBe('ok')
+            expect(fetchImpl).toHaveBeenCalledTimes(1)
+            expect((await mgr.listTiles()).tiles).toEqual(['E15_N45'])
+        } finally {
+            rmSync(root, { recursive: true, force: true })
+        }
+    })
+
+    it('retries after a file blocking directory creation is removed', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'biketour-tiles-mkdir-'))
+        try {
+            const segmentsDir = join(root, 'segments')
+            writeFileSync(segmentsDir, 'not a directory')
+            const fetchImpl = vi.fn(async () => new Response(new Uint8Array(2048)))
+            const mgr = createTileManager({ segmentsDir, enabled: true, minFreeMb: 0, fetchImpl })
+            expect(await mgr.ensureTile('E15_N45')).toBe('error')
+            expect((await mgr.listTiles()).downloading).toEqual([])
+            expect(fetchImpl).not.toHaveBeenCalled()
+
+            rmSync(segmentsDir)
+            expect(await mgr.ensureTile('E15_N45')).toBe('ok')
+            expect(fetchImpl).toHaveBeenCalledTimes(1)
+        } finally {
+            rmSync(root, { recursive: true, force: true })
+        }
     })
 
     it('downloads missing tiles on demand, deduplicates concurrent requests, handles multi-tile routes & caches ocean 404s', async () => {

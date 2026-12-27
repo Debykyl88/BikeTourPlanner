@@ -87,10 +87,10 @@ export function createTileManager({
         if (existing) return existing
 
         const job = (async () => {
-            if (!(await hasSpace())) return 'disk-full'
-            await mkdir(segmentsDir, { recursive: true })
             const part = join(segmentsDir, `${tile}.rd5.part.${process.pid}.${Date.now()}`)
             try {
+                if (!(await hasSpace())) return 'disk-full'
+                await mkdir(segmentsDir, { recursive: true })
                 const url = `${tileBaseUrl.replace(/\/$/, '')}/${tile}.rd5`
                 const res = await fetchImpl(url, { signal: AbortSignal.timeout(90_000) })
                 if (res.status === 404) {
