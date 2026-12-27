@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { climbing, fromGpx, toGpx } from '../src/lib/gpx'
-import { byMonth, byType, ridesOf, surfaceMix, totals, yearsOf } from '../src/lib/stats'
+import { byMonth, byType, ridesOf, runningTotal, surfaceMix, totals, yearsOf } from '../src/lib/stats'
 import {
     changeTours,
     editTour,
@@ -62,7 +62,7 @@ describe('GPX', () => {
     it('ignores GPS noise in the climbing', () => {
         expect(climbing(line([400, 402, 400, 403, 450, 448, 400]))).toEqual({ ascend: 50, descend: 50 })
     })
-    it('ignores empty lat/lon attributes and finds delayed or metadata timestamps', () => {
+    it('ignores empty coordinates and does not log the file creation date as a ride', () => {
         const xml = `<gpx><metadata><time>2026-08-09T07:00:00Z</time></metadata><trk><trkseg>
             <trkpt lat="" lon=""><ele></ele></trkpt>
             <trkpt lat="47.0" lon="15.0"><ele>400</ele></trkpt>
@@ -73,7 +73,42 @@ describe('GPX', () => {
             [15, 47, 400],
             [15, 47.1, 400],
         ])
-        expect(t.date).toBe('2026-08-09')
+        expect(t.date).toBeNull()
+    })
+    it('counts only recorded tracks in year totals, using the first valid point time', () => {
+        const metadata = '<metadata><time>2025-08-09T12:00:00</time></metadata>'
+        const plan = fromGpx(
+            `<gpx>${metadata}<rte>
+                <rtept lat="47" lon="15"><time>2025-08-10T12:00:00</time></rtept>
+                <rtept lat="48" lon="15"/>
+            </rte></gpx>`,
+            'Plan',
+        )
+        expect(plan.date).toBeNull()
+        const ride = fromGpx(
+            `<gpx>${metadata}<trk><trkseg>
+                <trkpt lat="" lon=""><time>2024-07-01T12:00:00</time></trkpt>
+                <trkpt lat="47" lon="15"><time>invalid</time></trkpt>
+                <trkpt lat="47.1" lon="15"><time>2026-07-04T12:00:00</time></trkpt>
+            </trkseg></trk></gpx>`,
+            'Fahrt',
+        )
+        expect(ride.date).toBe('2026-07-04')
+        const tours = [plan, ride].map(({ date, route }) => tour({ route, rides: date ? [date] : [] }))
+        const rides = ridesOf(tours, { ftp: 200, weight: 75 })
+        expect(yearsOf(rides)).toEqual([2026])
+        expect(runningTotal(rides, 2025, 'distance', '2026-12-31').at(-1)).toBe(0)
+        expect(runningTotal(rides, 2026, 'distance', '2026-12-31').at(-1)).toBe(ride.route.distance)
+    })
+    it('does not use extension timestamps as recording times', () => {
+        const track = fromGpx(
+            `<gpx><trk><trkseg>
+                <trkpt lat="47" lon="15"><extensions><time>2025-08-09T12:00:00</time></extensions></trkpt>
+                <trkpt lat="48" lon="15"/>
+            </trkseg></trk></gpx>`,
+            'Plan',
+        )
+        expect(track.date).toBeNull()
     })
 })
 
@@ -184,8 +219,7 @@ describe('stats', () => {
     })
 })
 
-it('adds up the year day by day and stops today', async () => {
-    const { runningTotal } = await import('../src/lib/stats')
+it('adds up the year day by day and stops today', () => {
     const rides = ridesOf([tour({ rides: ['2026-01-02', '2026-01-04', '2025-01-01'] })], { ftp: 200, weight: 75 })
     expect(runningTotal(rides, 2026, 'distance', '2026-01-05')).toEqual([0, 10_000, 10_000, 20_000, 20_000])
     expect(runningTotal(rides, 2025, 'ascend', '2026-01-05')).toHaveLength(365)
