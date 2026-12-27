@@ -16,7 +16,7 @@ ${points.join('\n')}
 
 export interface ImportedTrack {
     name: string
-    /** YYYY-MM-DD when the file has timestamps, i.e. it was recorded */
+    /** Local YYYY-MM-DD of the first timestamped track point, or null for a plan. */
     date: string | null
     route: Route
 }
@@ -27,19 +27,15 @@ function parseFinite(raw: string | null | undefined): number {
     return Number.isFinite(n) ? n : NaN
 }
 
-function findTrackDate(doc: Document, points: Element[]): string | null {
-    for (const p of points) {
-        const raw = p.getElementsByTagName('time')[0]?.textContent?.trim()
-        if (!raw) continue
-        const t = new Date(raw)
-        if (!Number.isNaN(t.getTime())) return localDate(t)
-    }
-    const meta = doc.getElementsByTagName('metadata')[0]?.getElementsByTagName('time')[0]?.textContent?.trim()
-    if (meta) {
-        const t = new Date(meta)
-        if (!Number.isNaN(t.getTime())) return localDate(t)
-    }
-    return null
+function pointDate(point: Element): string | null {
+    // Route points can have a planned schedule and metadata can date the export.
+    if (point.tagName !== 'trkpt') return null
+    const raw = Array.from(point.children)
+        .find(child => child.tagName === 'time')
+        ?.textContent?.trim()
+    if (!raw) return null
+    const time = new Date(raw)
+    return Number.isNaN(time.getTime()) ? null : localDate(time)
 }
 
 export function fromGpx(xml: string, fallbackName: string): ImportedTrack {
@@ -51,12 +47,16 @@ export function fromGpx(xml: string, fallbackName: string): ImportedTrack {
     // recordings often start before the first elevation is known
     let known = points.map(elevationOf).find(Number.isFinite) ?? 0
     const coords: Point3[] = []
+    let date: string | null = null
     for (const p of points) {
         const lon = parseFinite(p.getAttribute('lon'))
         const lat = parseFinite(p.getAttribute('lat'))
         const ele = elevationOf(p)
         if (Number.isFinite(ele)) known = ele
-        if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) coords.push([lon, lat, known])
+        if (Math.abs(lon) <= 180 && Math.abs(lat) <= 90) {
+            coords.push([lon, lat, known])
+            date ??= pointDate(p)
+        }
     }
     if (coords.length < 2) throw new Error('In der GPX-Datei steht keine Strecke.')
     let distance = 0
@@ -64,7 +64,7 @@ export function fromGpx(xml: string, fallbackName: string): ImportedTrack {
     const track = Array.from(doc.getElementsByTagName('trk'))[0] ?? doc
     return {
         name: track.getElementsByTagName('name')[0]?.textContent?.trim().slice(0, 80) || fallbackName,
-        date: findTrackDate(doc, points),
+        date,
         route: { coords: thin(coords), distance, ...climbing(coords), surface: {}, facts: null },
     }
 }
